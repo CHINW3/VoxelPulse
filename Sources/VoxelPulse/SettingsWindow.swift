@@ -889,6 +889,13 @@ struct StyleCard: View {
                 Text("S H I N E").font(.system(size: 15, weight: .light, design: .serif)).foregroundStyle(.white)
                 Rectangle().fill(pink).frame(width: 60, height: 1)
             }
+        case .journal:
+            ZStack {
+                RoundedRectangle(cornerRadius: 3).fill(Color(red: 0.98, green: 0.95, blue: 0.88))
+                    .frame(width: 92, height: 46).rotationEffect(.degrees(-3))
+                Text("let it shine").font(.custom("Noteworthy-Bold", size: 15))
+                    .foregroundStyle(Color(red: 0.1, green: 0.14, blue: 0.38)).rotationEffect(.degrees(-3))
+            }
         case .poster:
             VStack(spacing: -3) {
                 Text("LET").font(.system(size: 15, weight: .black)).foregroundStyle(.white)

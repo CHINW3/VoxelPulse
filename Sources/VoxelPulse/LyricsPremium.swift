@@ -238,3 +238,150 @@ extension LyricsOverlayView {
         }
     }
 }
+
+// MARK: - Journal
+
+extension LyricsOverlayView {
+    /// A handwriting font, with fallbacks.
+    func handFont(_ size: CGFloat) -> NSFont {
+        for name in ["Noteworthy-Bold", "BradleyHandITCTT-Bold", "MarkerFelt-Wide"] {
+            if let f = NSFont(name: name, size: size) { return f }
+        }
+        return NSFont.systemFont(ofSize: size, weight: .medium)
+    }
+
+    /// Journal — the lyrics are handwritten in ink on a notebook page, word by word,
+    /// with scribbled underlines and doodles. A full page slides away for a new one.
+    func journal(_ line: LyricLine, wi: Int, lineChanged: Bool) {
+        let pageW = min(W * 0.64, H * 1.05)
+        let pageH = pageW * 0.68
+        let rows = 5
+        let rowH = pageH * 0.78 / CGFloat(rows)
+        let top = pageH * 0.14
+
+        if lineChanged && (journalPage == nil || journalRow >= rows) {
+            if let old = journalPage {
+                CATransaction.begin()
+                CATransaction.setAnimationDuration(0.5)
+                CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeIn))
+                CATransaction.setCompletionBlock { old.removeFromSuperlayer() }
+                old.position.x -= W * 0.7
+                old.transform = CATransform3DMakeRotation(0.25, 0, 0, 1)
+                old.opacity = 0
+                CATransaction.commit()
+            }
+            let page = CALayer()
+            page.bounds = CGRect(x: 0, y: 0, width: pageW, height: pageH)
+            page.position = CGPoint(x: W / 2, y: H / 2)
+            page.backgroundColor = CGColor(red: 0.98, green: 0.95, blue: 0.88, alpha: 1)
+            page.cornerRadius = 8
+            page.shadowColor = CGColor(gray: 0, alpha: 1)
+            page.shadowOpacity = 0.55
+            page.shadowRadius = 24
+            page.shadowOffset = CGSize(width: 0, height: -8)
+            page.transform = CATransform3DMakeRotation((rnd(journalPages, 7) - 0.5) * 0.07, 0, 0, 1)
+            // Ruled lines and the red margin.
+            for r in 0..<rows {
+                let rule = CALayer()
+                rule.backgroundColor = CGColor(red: 0.45, green: 0.6, blue: 0.85, alpha: 0.35)
+                rule.frame = CGRect(x: pageW * 0.05, y: pageH - top - CGFloat(r + 1) * rowH + rowH * 0.12,
+                                    width: pageW * 0.9, height: 1)
+                page.addSublayer(rule)
+            }
+            let margin = CALayer()
+            margin.backgroundColor = CGColor(red: 0.9, green: 0.35, blue: 0.4, alpha: 0.5)
+            margin.frame = CGRect(x: pageW * 0.09, y: 0, width: 1, height: pageH)
+            page.addSublayer(margin)
+            stage.addSublayer(page)
+            spring(page, "position.x", from: W / 2 + W * 0.6, to: W / 2, damping: 16, stiffness: 140)
+            animate(page, "opacity", from: 0, to: 1, duration: 0.25)
+            journalPage = page
+            journalRow = 0
+            journalPages += 1
+        }
+        guard let page = journalPage else { return }
+
+        if lineChanged {
+            journalRow += 1
+            journalFilled = 0
+            journalX = pageW * 0.12
+            // One size for the whole line, so it fits on the row.
+            var size = rowH * 0.62
+            let width = pageW * 0.84
+            while size > rowH * 0.3,
+                  (line.text as NSString).size(withAttributes: [.font: handFont(size)]).width > width {
+                size *= 0.92
+            }
+            journalSize = size
+        }
+
+        let ink = CGColor(red: 0.1, green: 0.14, blue: 0.38, alpha: 1)
+        let baselineY = pageH - top - CGFloat(journalRow) * rowH + rowH * 0.12
+        while journalFilled <= wi, journalFilled < line.words.count {
+            let i = journalFilled
+            let w = line.words[i]
+            let f = handFont(journalSize)
+            let textSize = (w.text as NSString).size(withAttributes: [.font: f])
+            let t = CATextLayer()
+            t.string = w.text
+            t.font = f
+            t.fontSize = journalSize
+            t.foregroundColor = i == wi && w.text.count >= 6 ? palette.current : ink
+            t.contentsScale = scale
+            t.anchorPoint = CGPoint(x: 0, y: 0)
+            t.bounds = CGRect(x: 0, y: 0, width: ceil(textSize.width) + 4, height: ceil(textSize.height) + 2)
+            t.position = CGPoint(x: journalX, y: baselineY - textSize.height * 0.18)
+            t.transform = CATransform3DMakeRotation((rnd(i, journalRow * 13 + journalPages) - 0.5) * 0.06, 0, 0, 1)
+            page.addSublayer(t)
+
+            // "Write" the word: a mask uncovers it left to right at singing speed.
+            let reveal = CALayer()
+            reveal.backgroundColor = CGColor(gray: 1, alpha: 1)
+            reveal.anchorPoint = CGPoint(x: 0, y: 0.5)
+            reveal.bounds = CGRect(x: 0, y: 0, width: t.bounds.width, height: t.bounds.height * 1.4)
+            reveal.position = CGPoint(x: 0, y: t.bounds.height / 2)
+            t.mask = reveal
+            let writeTime = i < wi ? 0.1 : min(0.6, max(0.15, w.end - w.start))
+            animate(reveal, "bounds.size.width", from: 0, to: t.bounds.width, duration: writeTime, timing: .linear)
+
+            // Big words get a scribbled underline in the accent colour.
+            if w.text.count >= 6 {
+                let u = CAShapeLayer()
+                let path = CGMutablePath()
+                let y0 = t.position.y + textSize.height * 0.05
+                path.move(to: CGPoint(x: journalX, y: y0))
+                var x = journalX
+                var up = true
+                while x < journalX + textSize.width {
+                    x += journalSize * 0.35
+                    path.addQuadCurve(to: CGPoint(x: min(x, journalX + textSize.width), y: y0),
+                                      control: CGPoint(x: x - journalSize * 0.17, y: y0 + (up ? 3 : -3)))
+                    up.toggle()
+                }
+                u.path = path
+                u.strokeColor = palette.current
+                u.fillColor = nil
+                u.lineWidth = max(2, journalSize * 0.07)
+                u.lineCap = .round
+                page.addSublayer(u)
+                animate(u, "strokeEnd", from: 0, to: 1, duration: 0.35, delay: writeTime)
+            }
+            journalX += textSize.width + journalSize * 0.32
+
+            // A little doodle at the end of some lines.
+            if i == line.words.count - 1, rnd(journalRow, journalPages) > 0.55 {
+                let d = CATextLayer()
+                d.string = ["★", "♥", "✿", "☆", "♪"][Int(rnd(journalPages, journalRow) * 5) % 5]
+                d.font = NSFont.systemFont(ofSize: journalSize * 0.8)
+                d.fontSize = journalSize * 0.8
+                d.foregroundColor = palette.current
+                d.contentsScale = scale
+                d.bounds = CGRect(x: 0, y: 0, width: journalSize, height: journalSize)
+                d.position = CGPoint(x: min(journalX + journalSize * 0.3, pageW * 0.93), y: baselineY + journalSize * 0.45)
+                page.addSublayer(d)
+                spring(d, "transform.scale", from: 0.01, to: 1, damping: 8, stiffness: 200, delay: writeTime + 0.2)
+            }
+            journalFilled += 1
+        }
+    }
+}

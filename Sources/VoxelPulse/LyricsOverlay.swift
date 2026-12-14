@@ -50,6 +50,13 @@ final class LyricsOverlayView: NSView {
     var palette = LyricPalette.from(hue: 0)
     var countdownLayer: CALayer?
     var neonGlow: CATextLayer?
+    // Journal
+    var journalPage: CALayer?
+    var journalRow = 0
+    var journalPages = 0
+    var journalFilled = 0
+    var journalX: CGFloat = 0
+    var journalSize: CGFloat = 20
 
     // Spotlight
     var spotCurrent: CATextLayer?
@@ -170,6 +177,8 @@ final class LyricsOverlayView: NSView {
                     gradientLine(line, wi: wi, lineChanged: lineChanged)
                 case .poster:
                     poster(line, wi: wi, lineChanged: lineChanged)
+                case .journal:
+                    journal(line, wi: wi, lineChanged: lineChanged)
                 case .off:
                     break
                 }
