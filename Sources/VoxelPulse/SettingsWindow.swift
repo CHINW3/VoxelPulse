@@ -276,13 +276,7 @@ struct SimpleSettingsView: View {
                 card("Lyrics", "quote.bubble") {
                     Toggle("Show lyrics", isOn: $model.lyricsEnabled).toggleStyle(.switch)
                     if model.lyricsEnabled {
-                        ForEach(model.displays) { d in
-                            Picker(model.displays.count > 1 ? (d.isMain ? "Main screen" : d.id) : "Style",
-                                   selection: model.styleBinding(d)) {
-                                ForEach(LyricStyle.singleWord + LyricStyle.wholeLine, id: \.self) { Text($0.title).tag($0) }
-                                Text(LyricStyle.off.title).tag(LyricStyle.off)
-                            }
-                        }
+                        StyleGallery(model: model)
                         HStack {
                             Text("Colour")
                             Spacer()
@@ -808,6 +802,140 @@ struct PremiumBackdrop: View {
                 .frame(width: 520, height: 520)
                 .position(x: g.size.width * x, y: g.size.height * y)
                 .blur(radius: 30)
+        }
+    }
+}
+
+
+/// Every lyric style as a card with a little preview. With two displays,
+/// a switch at the top chooses which screen you're styling.
+struct StyleGallery: View {
+    @ObservedObject var model: SettingsModel
+    @State private var screen = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if model.displays.count > 1 {
+                Picker("Screen", selection: $screen) {
+                    ForEach(Array(model.displays.enumerated()), id: \.offset) { i, d in
+                        Text(d.isMain ? "Main screen" : d.id).tag(i)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            if let d = model.displays.indices.contains(screen) ? model.displays[screen] : model.displays.first {
+                let binding = model.styleBinding(d)
+                section("One word at a time", LyricStyle.singleWord, binding)
+                section("The whole line", LyricStyle.wholeLine, binding)
+            }
+        }
+    }
+
+    private func section(_ title: String, _ styles: [LyricStyle], _ selection: Binding<LyricStyle>) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title.uppercased()).font(.caption.weight(.bold)).foregroundStyle(.secondary).tracking(1.2)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
+                ForEach(styles, id: \.self) { st in
+                    Button { selection.wrappedValue = st } label: {
+                        StyleCard(style: st, selected: selection.wrappedValue == st)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+}
+
+struct StyleCard: View {
+    let style: LyricStyle
+    let selected: Bool
+
+    private let pink = Color(red: 1, green: 0.3, blue: 0.75)
+    private let blue = Color(red: 0.35, green: 0.55, blue: 1)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.black.opacity(0.55))
+                preview
+            }
+            .frame(height: 58)
+            Text(style.name).font(.callout.weight(.semibold)).lineLimit(1)
+            Text(style.detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(selected ? pink.opacity(0.18) : Color.white.opacity(0.04)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(selected ? AnyShapeStyle(LinearGradient(colors: [pink, blue], startPoint: .leading, endPoint: .trailing))
+                                   : AnyShapeStyle(Color.white.opacity(0.08)), lineWidth: selected ? 2 : 1))
+    }
+
+    /// A sample word drawn in the spirit of the style.
+    @ViewBuilder private var preview: some View {
+        let word = "Shine"
+        switch style {
+        case .neon:
+            Text(word).font(.system(size: 24, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                .shadow(color: pink, radius: 4).shadow(color: pink, radius: 10).shadow(color: pink.opacity(0.7), radius: 18)
+        case .gradient, .chroma:
+            Text("let it shine").font(.system(size: 18, weight: .heavy))
+                .foregroundStyle(LinearGradient(colors: [pink, .orange, blue], startPoint: .leading, endPoint: .trailing))
+        case .cinematic:
+            VStack(spacing: 5) {
+                Rectangle().fill(pink).frame(width: 60, height: 1)
+                Text("S H I N E").font(.system(size: 15, weight: .light, design: .serif)).foregroundStyle(.white)
+                Rectangle().fill(pink).frame(width: 60, height: 1)
+            }
+        case .poster:
+            VStack(spacing: -3) {
+                Text("LET").font(.system(size: 15, weight: .black)).foregroundStyle(.white)
+                Text("it").font(.system(size: 10, weight: .medium)).foregroundStyle(blue)
+                Text("SHINE").font(.system(size: 18, weight: .black)).foregroundStyle(pink)
+            }
+        case .flip:
+            Text(word).font(.system(size: 24, weight: .heavy)).foregroundStyle(pink)
+                .rotation3DEffect(.degrees(28), axis: (x: 1, y: 0, z: 0), perspective: 0.6)
+        case .wave, .springy:
+            HStack(spacing: 0) {
+                ForEach(Array(word.enumerated()), id: \.offset) { i, ch in
+                    Text(String(ch)).font(.system(size: 22, weight: .heavy, design: .rounded))
+                        .foregroundStyle(i % 2 == 0 ? Color.white : pink)
+                        .offset(y: CGFloat(sin(Double(i) * 1.2)) * 5)
+                }
+            }
+        case .tilt:
+            Text(word).font(.system(size: 24, weight: .heavy)).foregroundStyle(blue).rotationEffect(.degrees(-8))
+        case .streak:
+            ZStack {
+                ForEach(1..<4) { k in
+                    Text(word).font(.system(size: 24, weight: .heavy)).foregroundStyle(pink.opacity(0.25 / Double(k)))
+                        .offset(y: CGFloat(-k * 6)).blur(radius: CGFloat(k))
+                }
+                Text(word).font(.system(size: 24, weight: .heavy)).foregroundStyle(pink)
+            }
+        case .karaoke, .marker:
+            HStack(spacing: 4) {
+                Text("let").foregroundStyle(.white.opacity(0.5))
+                Text("it").padding(.horizontal, 3)
+                    .background(RoundedRectangle(cornerRadius: 3).fill(style == .karaoke ? Color.yellow : pink))
+                    .foregroundStyle(.black)
+                Text("shine").foregroundStyle(.white.opacity(0.5))
+            }
+            .font(.system(size: 15, weight: .bold))
+        case .line, .typewriter, .scroll, .tunnel, .stars, .collage, .cloud:
+            HStack(spacing: 4) {
+                Text("let it").foregroundStyle(blue)
+                Text("shine").foregroundStyle(pink)
+            }
+            .font(.system(size: 16, weight: .bold, design: style == .typewriter ? .monospaced : .rounded))
+        case .off:
+            Image(systemName: "eye.slash").foregroundStyle(.secondary)
+        default:
+            Text(word).font(.system(size: 24, weight: .heavy)).foregroundStyle(.white)
+                .shadow(color: blue.opacity(0.6), radius: 8)
         }
     }
 }

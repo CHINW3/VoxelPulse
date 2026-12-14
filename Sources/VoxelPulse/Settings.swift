@@ -54,15 +54,32 @@ enum DisplayMode: String, CaseIterable {
 enum LyricStyle: String, CaseIterable {
     // One word at a time, big in the middle.
     case spotlight, slam, streak, tilt, bounce, ripple, aperture, shatter, springy, ticker
+    case neon, flip, wave, cinematic
     // The whole line, animated word by word.
     case line, karaoke, marker, typewriter, collage, cloud, chroma, stars, tunnel, scroll
+    case gradient, poster
     case off
 
-    static let singleWord: [LyricStyle] = [.spotlight, .slam, .streak, .tilt, .bounce, .ripple, .aperture, .shatter, .springy, .ticker]
-    static let wholeLine: [LyricStyle] = [.line, .karaoke, .marker, .typewriter, .collage, .cloud, .chroma, .stars, .tunnel, .scroll]
+    static let singleWord: [LyricStyle] = [.neon, .flip, .wave, .cinematic, .spotlight, .slam, .streak, .tilt, .bounce, .ripple, .aperture, .shatter, .springy, .ticker]
+    static let wholeLine: [LyricStyle] = [.gradient, .poster, .line, .karaoke, .marker, .typewriter, .collage, .cloud, .chroma, .stars, .tunnel, .scroll]
+
+    /// Short name, e.g. "Neon".
+    var name: String { String(title.split(separator: ":").first ?? Substring(title)) }
+
+    /// What the style does, e.g. "glowing sign that flickers on".
+    var detail: String {
+        let parts = title.split(separator: ":", maxSplits: 1)
+        return parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
+    }
 
     var title: String {
         switch self {
+        case .neon: return "Neon: glowing sign that flickers on"
+        case .flip: return "Flip: words flip over in 3D"
+        case .wave: return "Wave: letters rise on a wave"
+        case .cinematic: return "Cinematic: film-title type with a focus pull"
+        case .gradient: return "Gradient: words fill with flowing colour"
+        case .poster: return "Poster: words stack like a gig poster"
         case .spotlight: return "Spotlight: big word, trail above"
         case .slam: return "Slam: words crash in and shake"
         case .streak: return "Streak: words rush up with motion blur"

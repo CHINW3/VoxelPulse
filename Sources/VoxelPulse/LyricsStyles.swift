@@ -349,6 +349,9 @@ extension LyricsOverlayView {
                 dismiss(first, dx: -W * 0.1)
             }
 
+        case .neon, .flip, .wave, .cinematic:
+            premiumWord(word, center: center, old: old)
+
         default:
             break
         }

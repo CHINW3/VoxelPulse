@@ -1,0 +1,240 @@
+import AppKit
+import QuartzCore
+
+/// The showpiece lyric styles: Neon, Flip, Wave, Cinematic, Gradient and Poster.
+extension LyricsOverlayView {
+
+    // MARK: One word at a time
+
+    func premiumWord(_ word: String, center: CGPoint, old: CALayer?) {
+        switch style {
+        case .neon:
+            // A neon sign that flickers on, glowing in the lyric colour.
+            if let old { dismiss(old, scale: 1.05, duration: 0.25) }
+            let size = bigSize(word, fraction: 0.15)
+            let c = container()
+            let glow = textLayer(word, size: size, color: palette.current)
+            glow.shadowColor = palette.current
+            glow.shadowOpacity = 1
+            glow.shadowRadius = size * 0.35
+            blur(glow, radius: size * 0.06)
+            let core = textLayer(word, size: size, color: palette.white)
+            core.shadowColor = palette.current
+            core.shadowOpacity = 1
+            core.shadowRadius = size * 0.12
+            for l in [glow, core] {
+                c.addSublayer(l)
+                l.position = center
+            }
+            let flicker = CAKeyframeAnimation(keyPath: "opacity")
+            flicker.values = [0, 0.9, 0.1, 1, 0.35, 1]
+            flicker.keyTimes = [0, 0.15, 0.3, 0.45, 0.6, 1]
+            flicker.duration = 0.32
+            c.add(flicker, forKey: "flicker")
+            neonGlow = glow
+            solo = c
+
+        case .flip:
+            // Words flip over like a split-flap board, in 3D.
+            if let old {
+                CATransaction.begin()
+                CATransaction.setAnimationDuration(0.22)
+                CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeIn))
+                CATransaction.setCompletionBlock { old.removeFromSuperlayer() }
+                var t = CATransform3DIdentity
+                t.m34 = -1 / 600
+                old.transform = CATransform3DRotate(t, .pi / 2, 1, 0, 0)
+                old.opacity = 0
+                CATransaction.commit()
+            }
+            let color = soloCount % 2 == 0 ? palette.current : palette.white
+            let l = textLayer(word, size: bigSize(word), color: color)
+            stage.addSublayer(l)
+            place(l, at: center)
+            var from = CATransform3DIdentity
+            from.m34 = -1 / 600
+            from = CATransform3DRotate(from, -.pi / 2, 1, 0, 0)
+            let a = CASpringAnimation(keyPath: "transform")
+            a.fromValue = NSValue(caTransform3D: from)
+            a.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+            a.damping = 13
+            a.stiffness = 180
+            a.duration = a.settlingDuration
+            a.beginTime = now(0.12)
+            a.fillMode = .backwards
+            l.add(a, forKey: "flip")
+            solo = l
+
+        case .wave:
+            // Letters rise one after another on a wave, in alternating colours.
+            if let old { dismiss(old, dy: H * 0.06, duration: 0.25) }
+            let c = container()
+            let pieces = letters(word, size: bigSize(word), color: palette.white, center: center)
+            for (i, piece) in pieces.enumerated() {
+                piece.foregroundColor = i % 3 == 1 ? palette.current : (i % 3 == 2 ? palette.history : palette.white)
+                c.addSublayer(piece)
+                let delay = Double(i) * 0.045
+                spring(piece, "position.y", from: piece.position.y - H * 0.12, to: piece.position.y,
+                       damping: 8, stiffness: 220, delay: delay)
+                animate(piece, "opacity", from: 0, to: 1, duration: 0.15, delay: delay)
+                // Keep a gentle sway going while the word is up.
+                let sway = CABasicAnimation(keyPath: "transform.translation.y")
+                sway.fromValue = -H * 0.006
+                sway.toValue = H * 0.006
+                sway.duration = 0.9
+                sway.autoreverses = true
+                sway.repeatCount = .infinity
+                sway.beginTime = now(0.4 + Double(i) * 0.08)
+                sway.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                piece.add(sway, forKey: "sway")
+            }
+            solo = c
+
+        case .cinematic:
+            // Film-title type: wide letter spacing, slow focus pull, thin rules.
+            if let old { dismiss(old, duration: 0.5) }
+            let size = bigSize(word.uppercased(), fraction: 0.09, maxWidth: 0.7)
+            let c = container()
+            let spaced = word.uppercased().map(String.init).joined(separator: "\u{2009}")
+            let t = textLayer(spaced, size: size, color: palette.white)
+            t.shadowOpacity = 0.7
+            c.addSublayer(t)
+            t.position = center
+            let lineWidth = t.bounds.width * 0.6
+            for dy in [-size * 0.85, size * 0.85] {
+                let rule = CALayer()
+                rule.backgroundColor = palette.current
+                rule.bounds = CGRect(x: 0, y: 0, width: lineWidth, height: max(1, size * 0.025))
+                rule.position = CGPoint(x: center.x, y: center.y + dy)
+                c.addSublayer(rule)
+                animate(rule, "bounds.size.width", from: 0, to: lineWidth, duration: 0.6, timing: .easeOut)
+            }
+            blur(t, radius: 0)
+            animate(t, "filters.blur.inputRadius", from: size * 0.25, to: 0, duration: 0.55, timing: .easeOut)
+            animate(t, "opacity", from: 0, to: 1, duration: 0.4)
+            animate(t, "transform.scale", from: 1.08, to: 1, duration: 0.8, timing: .easeOut)
+            solo = c
+
+        default:
+            break
+        }
+    }
+
+    /// Neon glow breathes with the beat.
+    func neonTick(beat: Float) {
+        guard let g = neonGlow else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        g.opacity = 0.55 + 0.45 * min(1, beat * 1.4)
+        CATransaction.commit()
+    }
+
+    // MARK: Whole line
+
+    /// Gradient — the line is shown faint; sung words fill with a flowing colour gradient.
+    func gradientLine(_ line: LyricLine, wi: Int, lineChanged: Bool) {
+        if lineChanged {
+            newGroup(line, rowHeight: 1.25)
+            guard let g = group else { return }
+            for (i, w) in line.words.enumerated() {
+                let ghost = textLayer(w.text, size: groupFont, color: palette.white)
+                ghost.opacity = 0.22
+                ghost.position = groupCenters[i]
+                g.addSublayer(ghost)
+
+                // The coloured copy: a gradient masked by the word, revealed left to right.
+                let grad = CAGradientLayer()
+                grad.colors = [palette.current, palette.highlight, palette.history]
+                grad.startPoint = CGPoint(x: 0, y: 0.5)
+                grad.endPoint = CGPoint(x: 1, y: 0.5)
+                grad.bounds = ghost.bounds
+                grad.position = ghost.position
+                let mask = textLayer(w.text, size: groupFont, color: palette.white)
+                mask.shadowOpacity = 0
+                mask.frame = grad.bounds
+                grad.mask = mask
+                let reveal = CALayer()
+                reveal.backgroundColor = CGColor(gray: 1, alpha: 1)
+                reveal.anchorPoint = CGPoint(x: 0, y: 0.5)
+                reveal.bounds = CGRect(x: 0, y: 0, width: 0, height: grad.bounds.height)
+                reveal.position = CGPoint(x: 0, y: grad.bounds.height / 2)
+                let holder = CALayer()
+                holder.frame = grad.frame
+                holder.mask = reveal
+                grad.frame = holder.bounds
+                holder.addSublayer(grad)
+                holder.shadowColor = palette.current
+                holder.shadowOpacity = 0.8
+                holder.shadowRadius = groupFont * 0.25
+                holder.shadowOffset = .zero
+                g.addSublayer(holder)
+                groupWords.append(ghost)
+                groupExtras.append(reveal)
+
+                // Colours drift through the gradient.
+                let drift = CABasicAnimation(keyPath: "locations")
+                drift.fromValue = [-0.6, -0.1, 0.4]
+                drift.toValue = [0.6, 1.1, 1.6]
+                drift.duration = 2.4
+                drift.autoreverses = true
+                drift.repeatCount = .infinity
+                grad.add(drift, forKey: "drift")
+            }
+            animate(g, "opacity", from: 0, to: 1, duration: 0.3)
+        }
+        while groupFilled <= wi, groupFilled < groupExtras.count {
+            let i = groupFilled
+            let w = line.words[i]
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(i < wi ? 0.08 : min(0.6, max(0.12, w.end - w.start)))
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+            groupExtras[i].bounds.size.width = groupWords[i].bounds.width + 4
+            CATransaction.commit()
+            groupFilled += 1
+        }
+    }
+
+    /// Poster — every word lands on its own line, stacked like a gig poster,
+    /// alternating big and small, bold and outlined.
+    func poster(_ line: LyricLine, wi: Int, lineChanged: Bool) {
+        if lineChanged {
+            if let g = group { dismiss(g, dx: -W * 0.15, duration: 0.3) }
+            let g = container()
+            group = g
+            groupWords = []
+            groupFilled = 0
+        }
+        guard let g = group else { return }
+        while groupFilled <= wi, groupFilled < line.words.count {
+            let i = groupFilled
+            let big = i % 3 != 1
+            let text = big ? line.words[i].text.uppercased() : line.words[i].text.lowercased()
+            let size = big ? bigSize(text, fraction: 0.11, maxWidth: 0.6) : H * 0.06
+            let color = i % 2 == 0 ? palette.white : palette.current
+            let l = textLayer(text, size: size, color: color)
+            if !big { l.foregroundColor = palette.history }
+            g.addSublayer(l)
+
+            // Restack: newest word at the bottom, older ones pushed up.
+            groupWords.append(l)
+            var y = H * 0.5 - size * 0.5
+            l.position = CGPoint(x: W / 2, y: y)
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(0.28)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+            for prev in groupWords.dropLast().reversed() {
+                y += (prev.bounds.height + l.bounds.height) * 0.5 * 0.92
+                prev.position = CGPoint(x: W / 2, y: y)
+                prev.opacity = max(0.25, prev.opacity - 0.15)
+            }
+            CATransaction.commit()
+            spring(l, "transform.scale", from: 0.4, to: 1, damping: 11, stiffness: 240)
+            animate(l, "opacity", from: 0, to: 1, duration: 0.12)
+            while groupWords.count > 6 {
+                let first = groupWords.removeFirst()
+                dismiss(first, dy: H * 0.08, duration: 0.25)
+            }
+            groupFilled += 1
+        }
+    }
+}

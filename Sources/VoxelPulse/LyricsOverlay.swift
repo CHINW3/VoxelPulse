@@ -49,6 +49,7 @@ final class LyricsOverlayView: NSView {
     var wordIndex: Int?
     var palette = LyricPalette.from(hue: 0)
     var countdownLayer: CALayer?
+    var neonGlow: CATextLayer?
 
     // Spotlight
     var spotCurrent: CATextLayer?
@@ -146,7 +147,8 @@ final class LyricsOverlayView: NSView {
                 case .karaoke:
                     if lineChanged { buildPage(f.lines, current: li) }
                     updatePage(wordIndex: wi)
-                case .slam, .streak, .tilt, .bounce, .ripple, .aperture, .shatter, .springy, .ticker:
+                case .slam, .streak, .tilt, .bounce, .ripple, .aperture, .shatter, .springy, .ticker,
+                     .neon, .flip, .wave, .cinematic:
                     wordPush(line.words[wi].text)
                 case .marker:
                     marker(line, li: li, wi: wi, lineChanged: lineChanged)
@@ -164,6 +166,10 @@ final class LyricsOverlayView: NSView {
                     tunnel(line, wi: wi, lineChanged: lineChanged)
                 case .scroll:
                     scroll(f, li: li)
+                case .gradient:
+                    gradientLine(line, wi: wi, lineChanged: lineChanged)
+                case .poster:
+                    poster(line, wi: wi, lineChanged: lineChanged)
                 case .off:
                     break
                 }
@@ -172,6 +178,7 @@ final class LyricsOverlayView: NSView {
             // Styles that animate every frame.
             if style == .typewriter { typewriterTick(line, wi: wi, position: f.position) }
             if style == .chroma { chromaTick(beat: beat) }
+            if style == .neon { neonTick(beat: beat) }
             lineIndex = li
             wordIndex = wi
             isShowingLyrics = true
