@@ -72,9 +72,32 @@ to `main`. GitHub Actions builds the app on a Mac, signs it and publishes the re
 | **Control "Music"** | To read the song and playback position for the lyrics (Privacy & Security › Automation) |
 | Microphone | Only if you pick Microphone as the audio source |
 
+## Settings window
+
+Choose **Settings…** (⌘,) in the menu-bar icon, or press ⌃⌥, anywhere. Tabs:
+
+- **Look:** scene, auto-change, palette, layout over several displays.
+- **Lyrics:** style per display, random style per song, colours, font, size, position,
+  desktop or floating, next-line preview, hide while paused, **sync slider**, search again, import.
+- **Sound:** audio source, sensitivity, reactivity.
+- **Edge Glow:** brightness, width, speed, sparkles.
+- **Performance:** resolution, frame rate, energy saver, battery pause.
+- **General:** open at login, keyboard shortcuts, permissions, updates.
+
+## Keyboard shortcuts (work in any app)
+
+| Keys | Action |
+|---|---|
+| ⌃⌥ → / ⌃⌥ ← | Next / previous scene |
+| ⌃⌥ L | Show or hide lyrics |
+| ⌃⌥ S | Next lyric style |
+| ⌃⌥ ] / ⌃⌥ [ | Lyrics earlier / later (0.1 s) |
+| ⌃⌥ P | Pause the wallpaper |
+| ⌃⌥ , | Settings |
+
 ## Tips
 
-- **Lyrics › Show Lyrics Earlier/Later** nudges the timing in 0.25 s steps.
+- **Lyrics › Show Lyrics Earlier/Later** nudges the timing in 0.1 s steps.
 - **Lyrics › *display name*** picks that display's style.
 - **Lyrics › Lyric Colours › Album Artwork** matches the text and edge glow to each song's cover.
 - **Edge Glow** sets the glow's brightness, width, speed and sparkles; choose **Off** to hide it.

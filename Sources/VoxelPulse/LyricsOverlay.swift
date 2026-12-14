@@ -80,6 +80,9 @@ final class LyricsOverlayView: NSView {
     var reelLines: [CATextLayer] = []
     var reelOffsets: [CGFloat] = []
     var reelKey = ""
+    var upNextLayer: CATextLayer?
+    var upNextText = ""
+    var fontCache: [String: NSFont] = [:]
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -162,6 +165,7 @@ final class LyricsOverlayView: NSView {
                     break
                 }
             }
+            updateUpNext(f, li: li)
             // Styles that animate every frame.
             if style == .typewriter { typewriterTick(line, wi: wi, position: f.position) }
             if style == .chroma { chromaTick(beat: beat) }
@@ -172,11 +176,14 @@ final class LyricsOverlayView: NSView {
             clearLyrics()
         }
 
-        // Breathe with the beat.
+        // Text size, vertical position, and a little breath on the beat.
+        let settings = Settings.shared
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let s = 1 + 0.035 * CGFloat(beat)
-        stage.transform = CATransform3DMakeScale(s, s, 1)
+        let s = (1 + 0.035 * CGFloat(beat)) * CGFloat(settings.lyricScale)
+        var t = CATransform3DMakeTranslation(0, settings.lyricPosition.offset * H, 0)
+        t = CATransform3DScale(t, s, s, 1)
+        stage.transform = t
         CATransaction.commit()
     }
 
@@ -210,9 +217,25 @@ final class LyricsOverlayView: NSView {
     // MARK: Text helpers
 
     func font(_ size: CGFloat) -> NSFont {
-        let base = NSFont.systemFont(ofSize: size, weight: .heavy)
-        if let d = base.fontDescriptor.withDesign(.rounded), let f = NSFont(descriptor: d, size: size) { return f }
-        return base
+        let choice = Settings.shared.lyricFont
+        let key = "\(choice.rawValue)-\(Int(size * 10))"
+        if let f = fontCache[key] { return f }
+        func designed(_ design: NSFontDescriptor.SystemDesign, _ weight: NSFont.Weight) -> NSFont {
+            let base = NSFont.systemFont(ofSize: size, weight: weight)
+            if let d = base.fontDescriptor.withDesign(design), let f = NSFont(descriptor: d, size: size) { return f }
+            return base
+        }
+        let f: NSFont
+        switch choice {
+        case .rounded: f = designed(.rounded, .heavy)
+        case .serif: f = designed(.serif, .black)
+        case .mono: f = designed(.monospaced, .bold)
+        case .condensed: f = NSFont.systemFont(ofSize: size, weight: .black, width: .condensed)
+        case .marker: f = NSFont(name: "MarkerFelt-Wide", size: size) ?? designed(.rounded, .heavy)
+        }
+        if fontCache.count > 400 { fontCache.removeAll() }
+        fontCache[key] = f
+        return f
     }
 
     func measure(_ text: String, _ size: CGFloat) -> CGSize {

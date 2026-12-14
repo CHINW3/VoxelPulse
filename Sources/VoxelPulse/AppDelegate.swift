@@ -24,6 +24,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var screensAsleep = false
     private var onBattery = false
 
+    private let settingsWindow = SettingsWindowController()
+    private var lastTrackID: String?
+    private var lastSoundAt = CACurrentMediaTime()
+    private var savingEnergy = false
+    private var statusTick = 0
+
     // MARK: Lifecycle
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -45,6 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         scheduleCycle()
         startLyrics()
         Updater.shared.scheduleChecks()
+        setUpSettingsWindow()
+        registerHotKeys()
 
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(screensChanged),
@@ -82,7 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windows = NSScreen.screens.map { screen in
             let w = WallpaperWindow(screen: screen, engine: engine)
             w.wallpaperView.renderScale = settings.quality.renderScale
-            w.wallpaperView.preferredFramesPerSecond = settings.fps
+            w.wallpaperView.preferredFramesPerSecond = savingEnergy ? min(20, settings.fps) : settings.fps
             w.showAll()
             return w
         }
@@ -141,13 +149,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func tickLyrics() {
+        trackEnergy()
+        refreshSettingsStatus()
+        if let id = lyrics.track?.id, id != lastTrackID {
+            lastTrackID = id
+            if settings.shuffleStyles && settings.lyricsEnabled { shuffleLyricStyles() }
+        }
         let palette = currentPalette()
         engine.glowColors = (LyricPalette.rgb(palette.current), LyricPalette.rgb(palette.history))
         guard settings.lyricsEnabled else {
             engine.lyricsVisible = false
             return
         }
-        let frame = lyrics.frame(offset: settings.lyricOffset)
+        let frame = lyrics.frame(offset: settings.lyricOffset, hideWhenPaused: settings.hideWhenPaused)
         let floating = settings.lyricsLayer == .floating
         var visible = false
         for w in windows where floating || !w.wallpaperView.isPaused {
@@ -155,6 +169,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             visible = visible || w.lyricsView.isShowingLyrics
         }
         engine.lyricsVisible = visible
+    }
+
+    /// A random style on each display for the new song (not saved).
+    private func shuffleLyricStyles() {
+        let pool = LyricStyle.allCases.filter { $0 != .off }
+        var last: LyricStyle?
+        for w in windows {
+            var pick = pool.randomElement() ?? .spotlight
+            while pick == last && pool.count > 1 { pick = pool.randomElement() ?? .spotlight }
+            last = pick
+            w.lyricsView.style = pick
+        }
+    }
+
+    /// Energy saver: after 30 s without music, draw at 20 fps.
+    private func trackEnergy() {
+        let now = CACurrentMediaTime()
+        if analyzer.secondsSinceInput < 1.5 && analyzer.snapshot().level > 0.03 { lastSoundAt = now }
+        let saving = settings.energySaver && now - lastSoundAt > 30
+        if saving != savingEnergy {
+            savingEnergy = saving
+            applyFrameRate()
+        }
+    }
+
+    private func applyFrameRate() {
+        let fps = savingEnergy ? min(20, settings.fps) : settings.fps
+        windows.forEach { $0.wallpaperView.preferredFramesPerSecond = fps }
     }
 
     @objc private func occlusionChanged() { updatePauseState() }
@@ -263,6 +305,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let status = NSMenuItem(title: audioStatus, action: nil, keyEquivalent: "")
         status.isEnabled = false
         menu.addItem(status)
+        menu.addItem(.separator())
+
+        menu.addItem(item("Settings…", #selector(openSettings), key: ","))
         menu.addItem(.separator())
 
         menu.addItem(lyricsMenu())
@@ -382,6 +427,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                             selected: LyricsLayer.allCases.firstIndex(of: settings.lyricsLayer) ?? 0,
                             action: #selector(pickLyricsLayer(_:))))
         sub.addItem(.separator())
+        sub.addItem(item("Search Lyrics Again", #selector(refetchLyrics)))
         sub.addItem(item("Import Lyrics for This Song…", #selector(importLyrics)))
         parent.submenu = sub
         return parent
@@ -520,8 +566,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc private func lyricsEarlier() { settings.lyricOffset += 0.25 }
-    @objc private func lyricsLater() { settings.lyricOffset -= 0.25 }
+    @objc private func lyricsEarlier() { settings.lyricOffset = min(2, settings.lyricOffset + 0.1) }
+    @objc private func lyricsLater() { settings.lyricOffset = max(-2, settings.lyricOffset - 0.1) }
     @objc private func lyricsResetTiming() { settings.lyricOffset = 0 }
 
     @objc private func pickDisplayMode(_ sender: NSMenuItem) {
@@ -560,7 +606,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func pickFPS(_ sender: NSMenuItem) {
         settings.fps = sender.tag
-        windows.forEach { $0.wallpaperView.preferredFramesPerSecond = sender.tag }
+        applyFrameRate()
     }
 
     @objc private func toggleBatteryPause() {
@@ -586,6 +632,103 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             alert.informativeText = error.localizedDescription
             alert.runModal()
         }
+    }
+
+    @objc private func refetchLyrics() { lyrics.refetch() }
+
+    // MARK: Settings window
+
+    @objc private func openSettings() {
+        settingsWindow.model.setDisplays(windows.map { DisplayInfo(id: $0.displayName, isMain: $0.isMainDisplay) })
+        refreshSettingsStatus(force: true)
+        settingsWindow.show()
+    }
+
+    private func setUpSettingsWindow() {
+        let m = settingsWindow.model
+        m.onChange = { [weak self] change in
+            guard let self else { return }
+            switch change {
+            case .scene: self.engine.switchScene(to: self.settings.scene)
+            case .audio: self.startAudio()
+            case .display: self.applyDisplaySetup()
+            case .render:
+                self.windows.forEach { $0.wallpaperView.renderScale = self.settings.quality.renderScale }
+                if !self.settings.energySaver { self.savingEnergy = false }
+                self.applyFrameRate()
+            case .cycle: self.scheduleCycle()
+            case .hotkeys: self.registerHotKeys()
+            case .pause: self.updatePauseState()
+            case .sensitivity: self.analyzer.sensitivity = self.settings.sensitivity
+            case .other: break
+            }
+        }
+        m.onAction = { [weak self] action in
+            guard let self else { return }
+            switch action {
+            case .importLyrics: self.importLyrics()
+            case .refetchLyrics: self.lyrics.refetch()
+            case .checkUpdates: Task { await Updater.shared.check(userInitiated: true) }
+            case .openPrivacy(let pane):
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+        }
+    }
+
+    /// Keeps the open Settings window's status lines current (twice a second).
+    private func refreshSettingsStatus(force: Bool = false) {
+        statusTick += 1
+        guard force || (settingsWindow.isVisible && statusTick % 15 == 0) else { return }
+        let m = settingsWindow.model
+        if let np = nowPlaying.current {
+            let v = "\(np.title) — \(np.artist)"
+            if m.nowPlaying != v { m.nowPlaying = v }
+        }
+        let ls = nowPlaying.lastError ?? lyrics.status
+        if m.lyricsStatus != ls { m.lyricsStatus = ls }
+        let audio = savingEnergy ? audioStatus + " · energy saver on (no music)" : audioStatus
+        if m.audioStatus != audio { m.audioStatus = audio }
+        let music: String
+        if let e = nowPlaying.lastError { music = e }
+        else if nowPlaying.current != nil { music = "Allowed ✓" }
+        else { music = "Allowed once Music is playing" }
+        if m.musicAccess != music { m.musicAccess = music }
+        if m.updateStatus != Updater.shared.status { m.updateStatus = Updater.shared.status }
+        m.reload()
+    }
+
+    // MARK: Keyboard shortcuts
+
+    private func registerHotKeys() {
+        HotKeys.shared.unregisterAll()
+        guard settings.hotkeys else { return }
+        HotKeys.shared.register([
+            .init(keyCode: HotKeys.Key.right, label: "Next scene") { [weak self] in self?.nextScene() },
+            .init(keyCode: HotKeys.Key.left, label: "Previous scene") { [weak self] in
+                guard let self else { return }
+                self.setScene((self.settings.scene + Scenes.all.count - 1) % Scenes.all.count)
+            },
+            .init(keyCode: HotKeys.Key.l, label: "Toggle lyrics") { [weak self] in self?.toggleLyrics() },
+            .init(keyCode: HotKeys.Key.s, label: "Next lyric style") { [weak self] in self?.cycleLyricStyles() },
+            .init(keyCode: HotKeys.Key.rightBracket, label: "Lyrics earlier") { [weak self] in self?.lyricsEarlier() },
+            .init(keyCode: HotKeys.Key.leftBracket, label: "Lyrics later") { [weak self] in self?.lyricsLater() },
+            .init(keyCode: HotKeys.Key.p, label: "Pause") { [weak self] in self?.togglePause() },
+            .init(keyCode: HotKeys.Key.comma, label: "Settings") { [weak self] in self?.openSettings() },
+        ])
+    }
+
+    /// Moves every display to the next lyric style and saves it.
+    private func cycleLyricStyles() {
+        let all = LyricStyle.allCases.filter { $0 != .off }
+        for w in windows {
+            let cur = settings.lyricStyle(forDisplay: w.displayName, isMain: w.isMainDisplay)
+            let i = all.firstIndex(of: cur) ?? -1
+            settings.setLyricStyle(all[(i + 1) % all.count], forDisplay: w.displayName)
+        }
+        if !settings.lyricsEnabled { settings.lyricsEnabled = true }
+        applyDisplaySetup()
     }
 
     @objc private func quit() { NSApp.terminate(nil) }

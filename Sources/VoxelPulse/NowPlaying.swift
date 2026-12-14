@@ -220,8 +220,11 @@ final class NowPlayingMonitor: NSObject {
     private func run(_ script: NSAppleScript?, source: String) -> Outcome {
         guard let script else { return .failure("Couldn't build the AppleScript") }
         var err: NSDictionary?
-        let sampledAt = CACurrentMediaTime()
+        // Music reads the position somewhere during the call, so stamp the
+        // sample with the middle of the round trip, not its start.
+        let before = CACurrentMediaTime()
         let out = script.executeAndReturnError(&err)
+        let sampledAt = (before + CACurrentMediaTime()) / 2
         if let err {
             let code = err[NSAppleScript.errorNumber] as? Int ?? 0
             if code == -1743 {

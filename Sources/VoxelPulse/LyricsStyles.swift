@@ -94,7 +94,32 @@ extension LyricsOverlayView {
         return size
     }
 
+    /// A faint preview of the next line under the one-word styles.
+    func updateUpNext(_ f: LyricFrame, li: Int?) {
+        let wanted: String
+        if Settings.shared.upNext, let li, li + 1 < f.lines.count,
+           LyricStyle.singleWord.contains(style) || style == .line {
+            wanted = f.lines[li + 1].text
+        } else {
+            wanted = ""
+        }
+        guard wanted != upNextText else { return }
+        upNextText = wanted
+        if let old = upNextLayer { dismiss(old, dy: 10, duration: 0.25) }
+        upNextLayer = nil
+        guard !wanted.isEmpty else { return }
+        let l = paragraphLayer("↓ " + wanted, size: H * 0.028, color: CGColor(gray: 1, alpha: 0.5), width: W * 0.7)
+        l.shadowOpacity = 0.3
+        stage.addSublayer(l)
+        place(l, at: CGPoint(x: W / 2, y: H * 0.17))
+        animate(l, "opacity", from: 0, to: 1, duration: 0.4)
+        upNextLayer = l
+    }
+
     func clearStyles() {
+        if let u = upNextLayer { dismiss(u) }
+        upNextLayer = nil
+        upNextText = ""
         var gone: [CALayer] = tickerLayers + chromaGhosts
         if let s = solo { gone.append(s) }
         if let g = group { gone.append(g) }
@@ -108,6 +133,7 @@ extension LyricsOverlayView {
     }
 
     func resetStyles() {
+        upNextLayer = nil; upNextText = ""
         solo = nil; soloCount = 0
         tickerLayers = []
         group = nil; groupWords = []; groupExtras = []; groupFilled = 0; groupCenters = []

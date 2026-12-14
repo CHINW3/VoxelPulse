@@ -327,7 +327,9 @@ static float3 aura(float2 uv, constant Uniforms& u, constant float* sp) {
         float2 p = float2(cos(a) * 0.75 * aspect, sin(a) * 0.72);
         float r = 0.28 + 0.08 * sin(u.time * 0.3 + fi * 2.0) + 0.18 * spec(sp, i * 6) * u.intensity;
         float d = length(uv - p);
-        col += pal(fi * 0.17 + 0.05, u.hue) * exp(-d * d / (r * r)) * (0.03 + 0.22 * u.bass * u.intensity);
+        // Light in the lyric / album colours.
+        float3 tint = mix(u.glowA.rgb, u.glowB.rgb, fract(fi * 0.37));
+        col += tint * exp(-d * d / (r * r)) * (0.03 + 0.22 * u.bass * u.intensity);
     }
     float c = length(uv / float2(aspect * 0.5, 0.5));
     col *= smoothstep(0.35, 1.1, c);                       // keep the middle dark for text
@@ -339,7 +341,7 @@ static float3 aura(float2 uv, constant Uniforms& u, constant float* sp) {
 static float3 warp(float2 uv, constant Uniforms& u, constant float* sp) {
     float r = length(uv);
     float a = atan2(uv.y, uv.x);
-    float3 deep = mix(float3(0.0015, 0.002, 0.05), pal(0.62, u.hue) * 0.03, 0.2);
+    float3 deep = mix(float3(0.0015, 0.002, 0.05), u.glowB.rgb * 0.05, 0.35);
     float3 col = mix(deep * 2.2, deep, smoothstep(0.0, 1.1, r));
     float speed = 0.12 + 0.9 * u.bass * u.intensity;
     for (int l = 0; l < 3; l++) {

@@ -82,6 +82,20 @@ enum LyricsParser {
         return lines
     }
 
+    /// Rough syllable count: groups of vowels.
+    static func syllables(_ word: String) -> Double {
+        let vowels = Set("aeiouyàâäéèêëîïôöùûüÿæœáíóúãõåøAEIOUY")
+        var count = 0
+        var inVowel = false
+        for ch in word {
+            let v = vowels.contains(ch)
+            if v && !inVowel { count += 1 }
+            inVowel = v
+        }
+        if word.lowercased().hasSuffix("e") && count > 1 { count -= 1 } // silent e
+        return Double(max(1, count))
+    }
+
     /// Spreads plain (untimed) lyrics over the song. Rough, but better than nothing.
     static func approximate(_ plain: String, duration: Double) -> [LyricLine] {
         let texts = plain.components(separatedBy: .newlines)
@@ -103,11 +117,14 @@ enum LyricsParser {
                 words.append(LyricWord(text: wt.1, start: wt.0, end: e))
             }
         } else {
-            // No word timing: assume words are sung back to back, longer words take longer.
+            // No word timing: spread the words over most of the line, weighting
+            // each by its syllables (singers stretch words, they don't rush them).
             let parts = text.split(whereSeparator: { $0 == " " }).map(String.init)
             let available = max(0.3, next - start)
-            let sung = min(available * 0.9, Double(parts.count) * 0.36 + 0.3)
-            let weights = parts.map { Double($0.count) + 2 }
+            // Leave a short breath before the next line; cap the spread when an
+            // instrumental gap follows so the words don't crawl.
+            let sung = min(available * 0.88, Double(parts.count) * 0.55 + 1.2)
+            let weights = parts.map { syllables($0) + 0.6 }
             let total = weights.reduce(0, +)
             var t = start
             for (p, w) in zip(parts, weights) {
@@ -209,6 +226,7 @@ final class LyricsController {
     private var clockPosition: Double = 0
     private var clockAt: CFTimeInterval = 0
     private var playing = false
+    private var pausedAt: CFTimeInterval?
 
     func update(_ np: NowPlaying?) {
         guard let np else {
@@ -223,6 +241,7 @@ final class LyricsController {
             clockPosition = np.position
             clockAt = np.sampledAt
         }
+        if np.isPlaying { pausedAt = nil } else if pausedAt == nil { pausedAt = CACurrentMediaTime() }
         playing = np.isPlaying
         track = np
 
@@ -235,6 +254,38 @@ final class LyricsController {
     private func describe(_ np: NowPlaying) {
         let n = cache[np.id]?.count ?? 0
         status = n > 0 ? "♪ \(np.title) — \(np.artist)" : "♪ \(np.title) — no lyrics found"
+    }
+
+    // MARK: Lyrics saved on disk (so songs you've heard work offline)
+
+    private static var cacheFolder: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("VoxelPulse/Lyrics", isDirectory: true)
+    }
+
+    private static func fileKey(_ np: NowPlaying) -> String {
+        "\(np.artist) - \(np.title)"
+            .components(separatedBy: CharacterSet(charactersIn: "/:\\?%*|\"<>")).joined(separator: "_")
+    }
+
+    private static func cacheURL(for np: NowPlaying) -> URL {
+        cacheFolder.appendingPathComponent(fileKey(np)).appendingPathExtension("lrc")
+    }
+
+    private static func saveToDisk(_ lrc: String, for np: NowPlaying) {
+        try? FileManager.default.createDirectory(at: cacheFolder, withIntermediateDirectories: true)
+        try? lrc.write(to: cacheURL(for: np), atomically: true, encoding: .utf8)
+    }
+
+    /// Forgets the saved lyrics for this song and searches again
+    /// (for when the wrong lyrics were matched).
+    func refetch() {
+        guard let np = track else { return }
+        try? FileManager.default.removeItem(at: Self.cacheURL(for: np))
+        cache[np.id] = nil
+        lines = []
+        loadingID = nil
+        load(np, skipDisk: true)
     }
 
     // MARK: Imported lyrics
@@ -262,8 +313,18 @@ final class LyricsController {
         status = "♪ \(np.title) — your imported lyrics"
     }
 
-    private func load(_ np: NowPlaying) {
+    private func load(_ np: NowPlaying, skipDisk: Bool = false) {
         guard loadingID != np.id else { return }
+        // Lyrics saved from an earlier play.
+        if !skipDisk, let text = try? String(contentsOf: Self.cacheURL(for: np), encoding: .utf8) {
+            let parsed = LyricsParser.parseLRC(text, duration: np.duration)
+            if !parsed.isEmpty {
+                cache[np.id] = parsed
+                lines = parsed
+                describe(np)
+                return
+            }
+        }
         // Your own imported lyrics win.
         if let text = try? String(contentsOf: Self.importURL(for: np), encoding: .utf8) {
             var parsed = LyricsParser.parseLRC(text, duration: np.duration)
@@ -280,6 +341,7 @@ final class LyricsController {
         Task { [weak self] in
             let result = await LyricsService.fetch(title: np.title, artist: np.artist, album: np.album, duration: np.duration)
             let parsed = Self.lines(from: result, for: np)
+            if let synced = result?.synced { Self.saveToDisk(synced, for: np) }
             guard let self else { return }
             self.cache[np.id] = parsed
             if self.loadingID == np.id { self.loadingID = nil }
@@ -305,11 +367,14 @@ final class LyricsController {
         return []
     }
 
-    func frame(offset: Double, now: CFTimeInterval = CACurrentMediaTime()) -> LyricFrame {
+    func frame(offset: Double, hideWhenPaused: Bool = true, now: CFTimeInterval = CACurrentMediaTime()) -> LyricFrame {
         guard let track else { return LyricFrame() }
+        // Paused for a few seconds: let the lyrics fade away until playback resumes.
+        if hideWhenPaused, let p = pausedAt, now - p > 3 {
+            return LyricFrame(trackID: track.id)
+        }
         var f = LyricFrame(trackID: track.id, lines: lines)
-        // A small lead makes words land with the voice rather than just after it.
-        let pos = (playing ? clockPosition + (now - clockAt) : clockPosition) + offset + 0.12
+        let pos = (playing ? clockPosition + (now - clockAt) : clockPosition) + offset
         f.position = pos
 
         if let i = lines.lastIndex(where: { $0.start <= pos }), pos < lines[i].end {

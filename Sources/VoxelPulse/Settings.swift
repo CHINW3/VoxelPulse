@@ -92,6 +92,43 @@ enum LyricsLayer: String, CaseIterable {
     }
 }
 
+/// Typefaces for the lyrics.
+enum LyricFont: String, CaseIterable {
+    case rounded, serif, mono, condensed, marker
+
+    var title: String {
+        switch self {
+        case .rounded: return "Rounded"
+        case .serif: return "Classic Serif"
+        case .mono: return "Typewriter Mono"
+        case .condensed: return "Tall Condensed"
+        case .marker: return "Hand-drawn Marker"
+        }
+    }
+}
+
+/// Where on screen the lyrics sit.
+enum LyricPosition: String, CaseIterable {
+    case upper, center, lower
+
+    var title: String {
+        switch self {
+        case .upper: return "Upper Third"
+        case .center: return "Centre"
+        case .lower: return "Lower Third"
+        }
+    }
+
+    /// Vertical shift as a fraction of the screen height.
+    var offset: CGFloat {
+        switch self {
+        case .upper: return 0.17
+        case .center: return 0
+        case .lower: return -0.2
+        }
+    }
+}
+
 /// Lyric colour themes. Hue 0…1; nil = take the colours from the album artwork.
 enum LyricColors {
     static let all: [(name: String, hue: Double?)] = [
@@ -160,6 +197,14 @@ final class Settings {
             "glowWidth": 1.0,
             "glowSpeed": 1.0,
             "glowParticles": true,
+            "lyricFont": LyricFont.rounded.rawValue,
+            "lyricScale": 1.0,
+            "lyricPosition": LyricPosition.center.rawValue,
+            "upNext": true,
+            "shuffleStyles": false,
+            "hideWhenPaused": true,
+            "energySaver": true,
+            "hotkeys": true,
         ])
     }
 
@@ -249,6 +294,43 @@ final class Settings {
     var glowParticles: Bool {
         get { d.bool(forKey: "glowParticles") }
         set { d.set(newValue, forKey: "glowParticles") }
+    }
+
+    var lyricFont: LyricFont {
+        get { LyricFont(rawValue: d.string(forKey: "lyricFont") ?? "") ?? .rounded }
+        set { d.set(newValue.rawValue, forKey: "lyricFont") }
+    }
+    /// Text size multiplier (0.7…1.4).
+    var lyricScale: Double {
+        get { min(1.4, max(0.7, d.double(forKey: "lyricScale"))) }
+        set { d.set(newValue, forKey: "lyricScale") }
+    }
+    var lyricPosition: LyricPosition {
+        get { LyricPosition(rawValue: d.string(forKey: "lyricPosition") ?? "") ?? .center }
+        set { d.set(newValue.rawValue, forKey: "lyricPosition") }
+    }
+    /// Show the next line faintly under single-word styles.
+    var upNext: Bool {
+        get { d.bool(forKey: "upNext") }
+        set { d.set(newValue, forKey: "upNext") }
+    }
+    /// Pick a random lyric style for each display on every new song.
+    var shuffleStyles: Bool {
+        get { d.bool(forKey: "shuffleStyles") }
+        set { d.set(newValue, forKey: "shuffleStyles") }
+    }
+    var hideWhenPaused: Bool {
+        get { d.bool(forKey: "hideWhenPaused") }
+        set { d.set(newValue, forKey: "hideWhenPaused") }
+    }
+    /// Drop to a low frame rate when no music has played for a while.
+    var energySaver: Bool {
+        get { d.bool(forKey: "energySaver") }
+        set { d.set(newValue, forKey: "energySaver") }
+    }
+    var hotkeys: Bool {
+        get { d.bool(forKey: "hotkeys") }
+        set { d.set(newValue, forKey: "hotkeys") }
     }
 
     /// Lyric style per display, keyed by the display's name. Defaults: the main
