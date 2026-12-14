@@ -1,0 +1,67 @@
+# Builds and publishes a release whenever VERSION changes on main.
+# The app's updater picks it up from GitHub Releases.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - name: Check the signing key is set up
+        id: key
+        env:
+          UPDATE_PRIVATE_KEY: ${{ secrets.UPDATE_PRIVATE_KEY }}
+        run: |
+          if [ -z "$UPDATE_PRIVATE_KEY" ]; then
+            echo "::warning::Add the UPDATE_PRIVATE_KEY repository secret, then run this workflow again."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.ok == 'true'
+
+      - name: Read version
+        if: steps.key.outputs.ok == 'true'
+        id: v
+        run: echo "version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
+
+      - name: Stop if this version is already released
+        if: steps.key.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.v.outputs.version }}" >/dev/null 2>&1; then
+            echo "v${{ steps.v.outputs.version }} already exists. Bump VERSION to release." >&2
+            exit 1
+          fi
+
+      - name: Build
+        if: steps.key.outputs.ok == 'true'
+        run: BUILD_NUMBER="${{ github.run_number }}" ./build.sh
+
+      - name: Sign the update
+        if: steps.key.outputs.ok == 'true'
+        env:
+          UPDATE_PRIVATE_KEY: ${{ secrets.UPDATE_PRIVATE_KEY }}
+        run: |
+          swift scripts/sign-update.swift build/VoxelPulse.zip > build/VoxelPulse.zip.sig
+
+      - name: Publish release
+        if: steps.key.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ steps.v.outputs.version }}" \
+            build/VoxelPulse.zip build/VoxelPulse.zip.sig \
+            --title "VoxelPulse ${{ steps.v.outputs.version }}" \
+            --generate-notes

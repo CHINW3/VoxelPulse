@@ -1,0 +1,328 @@
+import Foundation
+import QuartzCore
+
+struct LyricWord {
+    let text: String
+    let start: Double
+    let end: Double
+}
+
+struct LyricLine {
+    let start: Double
+    /// When the line stops being shown (next line's start, or a hold after the last word).
+    let end: Double
+    let words: [LyricWord]
+    var text: String { words.map(\.text).joined(separator: " ") }
+}
+
+/// Everything the overlays need for one frame.
+struct LyricFrame {
+    var trackID: String?
+    var lines: [LyricLine] = []
+    /// Index of the line being sung, nil during intros and instrumental breaks.
+    var lineIndex: Int?
+    /// Index of the word being sung within that line (last started word).
+    var wordIndex: Int?
+    /// Title/artist card shown at the start of a song or when no lyrics exist.
+    var titleCard: (title: String, artist: String)?
+    /// Playback position in seconds (for styles that animate within a word).
+    var position: Double = 0
+}
+
+// MARK: - Parsing & timing
+
+enum LyricsParser {
+    /// Parses LRC, including the "enhanced" word-timed form: [00:12.30] <00:12.30> word <00:12.80> word
+    static func parseLRC(_ lrc: String, duration: Double) -> [LyricLine] {
+        let lineTag = try! NSRegularExpression(pattern: #"\[(\d+):(\d+(?:[.:]\d+)?)\]"#)
+        let wordTag = try! NSRegularExpression(pattern: #"<(\d+):(\d+(?:[.:]\d+)?)>"#)
+
+        func seconds(_ m: String, _ s: String) -> Double {
+            (Double(m) ?? 0) * 60 + (Double(s.replacingOccurrences(of: ":", with: ".")) ?? 0)
+        }
+
+        struct Raw { let time: Double; let text: String; let wordTimes: [(Double, String)] }
+        var raws: [Raw] = []
+
+        for rawLine in lrc.components(separatedBy: .newlines) {
+            let ns = rawLine as NSString
+            let tags = lineTag.matches(in: rawLine, range: NSRange(location: 0, length: ns.length))
+            guard !tags.isEmpty else { continue }
+            let afterTags = ns.substring(from: tags.last!.range.upperBound)
+
+            // Enhanced word timings, if present.
+            var wordTimes: [(Double, String)] = []
+            let ans = afterTags as NSString
+            let wtags = wordTag.matches(in: afterTags, range: NSRange(location: 0, length: ans.length))
+            for (i, t) in wtags.enumerated() {
+                let from = t.range.upperBound
+                let to = i + 1 < wtags.count ? wtags[i + 1].range.location : ans.length
+                let w = ans.substring(with: NSRange(location: from, length: to - from))
+                    .trimmingCharacters(in: .whitespaces)
+                if !w.isEmpty {
+                    wordTimes.append((seconds(ans.substring(with: t.range(at: 1)), ans.substring(with: t.range(at: 2))), w))
+                }
+            }
+            let text = wordTag.stringByReplacingMatches(in: afterTags, range: NSRange(location: 0, length: ans.length), withTemplate: "")
+                .trimmingCharacters(in: .whitespaces)
+
+            for tag in tags {
+                let time = seconds(ns.substring(with: tag.range(at: 1)), ns.substring(with: tag.range(at: 2)))
+                raws.append(Raw(time: time, text: text, wordTimes: wordTimes))
+            }
+        }
+        raws.sort { $0.time < $1.time }
+
+        var lines: [LyricLine] = []
+        for (i, r) in raws.enumerated() {
+            guard !r.text.isEmpty else { continue } // empty lines mark breaks
+            let next = i + 1 < raws.count ? raws[i + 1].time : min(duration > 0 ? duration : r.time + 6, r.time + 8)
+            lines.append(makeLine(text: r.text, start: r.time, next: next, wordTimes: r.wordTimes))
+        }
+        return lines
+    }
+
+    /// Spreads plain (untimed) lyrics over the song. Rough, but better than nothing.
+    static func approximate(_ plain: String, duration: Double) -> [LyricLine] {
+        let texts = plain.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !($0.hasPrefix("[") && $0.hasSuffix("]")) }
+        guard !texts.isEmpty, duration > 20 else { return [] }
+        let start = duration * 0.08, end = duration * 0.92
+        let step = (end - start) / Double(texts.count)
+        return texts.enumerated().map { i, t in
+            makeLine(text: t, start: start + Double(i) * step, next: start + Double(i + 1) * step, wordTimes: [])
+        }
+    }
+
+    private static func makeLine(text: String, start: Double, next: Double, wordTimes: [(Double, String)]) -> LyricLine {
+        var words: [LyricWord] = []
+        if !wordTimes.isEmpty {
+            for (i, wt) in wordTimes.enumerated() {
+                let e = i + 1 < wordTimes.count ? wordTimes[i + 1].0 : min(next, wt.0 + 0.8)
+                words.append(LyricWord(text: wt.1, start: wt.0, end: e))
+            }
+        } else {
+            // No word timing: assume words are sung back to back, longer words take longer.
+            let parts = text.split(whereSeparator: { $0 == " " }).map(String.init)
+            let available = max(0.3, next - start)
+            let sung = min(available * 0.9, Double(parts.count) * 0.36 + 0.3)
+            let weights = parts.map { Double($0.count) + 2 }
+            let total = weights.reduce(0, +)
+            var t = start
+            for (p, w) in zip(parts, weights) {
+                let d = sung * w / total
+                words.append(LyricWord(text: p, start: t, end: t + d))
+                t += d
+            }
+        }
+        let lastSung = words.last?.end ?? start
+        // Keep the line up until the next one, but clear it during long instrumentals.
+        let end = min(next, lastSung + 3.0)
+        return LyricLine(start: start, end: max(end, lastSung), words: words)
+    }
+}
+
+// MARK: - LRCLIB
+
+/// Fetches synced lyrics from lrclib.net (free, no account). Only the song's
+/// title, artist, album and length are sent.
+enum LyricsService {
+    struct Result { let synced: String?; let plain: String? }
+
+    private static var session: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.httpAdditionalHeaders = ["User-Agent": "VoxelPulse/1.0 (macOS live wallpaper)"]
+        c.timeoutIntervalForRequest = 10
+        return URLSession(configuration: c)
+    }()
+
+    static func fetch(title: String, artist: String, album: String, duration: Double) async -> Result? {
+        if let r = await get(title: title, artist: artist, album: album, duration: duration), r.synced != nil { return r }
+        // Retry with a cleaned-up title ("Song (feat. X) - Remastered 2011" → "Song").
+        let clean = cleanTitle(title)
+        let primaryArtist = artist.components(separatedBy: CharacterSet(charactersIn: ",&")).first?
+            .trimmingCharacters(in: .whitespaces) ?? artist
+        if let r = await search(title: clean, artist: primaryArtist, duration: duration) { return r }
+        return await get(title: clean, artist: primaryArtist, album: album, duration: duration)
+    }
+
+    static func cleanTitle(_ t: String) -> String {
+        var s = t
+        for pattern in [#"\s*[\(\[](feat|ft|with)\.?[^\)\]]*[\)\]]"#, #"\s+-\s+.*(remaster|version|edit|live|mix).*$"#] {
+            s = s.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
+        }
+        return s.trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func get(title: String, artist: String, album: String, duration: Double) async -> Result? {
+        var c = URLComponents(string: "https://lrclib.net/api/get")!
+        c.queryItems = [
+            URLQueryItem(name: "track_name", value: title),
+            URLQueryItem(name: "artist_name", value: artist),
+            URLQueryItem(name: "album_name", value: album),
+            URLQueryItem(name: "duration", value: String(Int(duration.rounded()))),
+        ]
+        guard let url = c.url, let reply = await load(url),
+              (reply.1 as? HTTPURLResponse)?.statusCode == 200,
+              let obj = try? JSONSerialization.jsonObject(with: reply.0) as? [String: Any] else { return nil }
+        return Result(synced: nonEmpty(obj["syncedLyrics"]), plain: nonEmpty(obj["plainLyrics"]))
+    }
+
+    private static func search(title: String, artist: String, duration: Double) async -> Result? {
+        var c = URLComponents(string: "https://lrclib.net/api/search")!
+        c.queryItems = [URLQueryItem(name: "track_name", value: title), URLQueryItem(name: "artist_name", value: artist)]
+        guard let url = c.url, let reply = await load(url),
+              (reply.1 as? HTTPURLResponse)?.statusCode == 200,
+              let arr = try? JSONSerialization.jsonObject(with: reply.0) as? [[String: Any]] else { return nil }
+        let candidates = arr.filter { nonEmpty($0["syncedLyrics"]) != nil }
+        let best = candidates.min { a, b in
+            abs(((a["duration"] as? Double) ?? 0) - duration) < abs(((b["duration"] as? Double) ?? 0) - duration)
+        }
+        guard let best, abs(((best["duration"] as? Double) ?? duration) - duration) < 5 else { return nil }
+        return Result(synced: nonEmpty(best["syncedLyrics"]), plain: nonEmpty(best["plainLyrics"]))
+    }
+
+    private static func load(_ url: URL) async -> (Data, URLResponse)? {
+        try? await session.data(from: url)
+    }
+
+    private static func nonEmpty(_ v: Any?) -> String? {
+        guard let s = v as? String, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return s
+    }
+}
+
+// MARK: - Controller
+
+/// Tracks the song, loads its lyrics and answers "which word is being sung now?".
+/// Lives on the main thread, like the timer and menu that use it.
+@MainActor
+final class LyricsController {
+    private(set) var status = "Waiting for Apple Music…"
+    private(set) var track: NowPlaying?
+    private var lines: [LyricLine] = []
+    private var cache: [String: [LyricLine]] = [:]
+    private var loadingID: String?
+
+    // Smoothed playback clock (AppleScript samples are ~1 s apart and slightly jittery).
+    private var clockPosition: Double = 0
+    private var clockAt: CFTimeInterval = 0
+    private var playing = false
+
+    func update(_ np: NowPlaying?) {
+        guard let np else {
+            track = nil
+            playing = false
+            status = "Nothing playing in Apple Music"
+            return
+        }
+        let changed = np.id != track?.id
+        let predicted = playing ? clockPosition + (np.sampledAt - clockAt) : clockPosition
+        if changed || np.isPlaying != playing || abs(predicted - np.position) > 0.35 {
+            clockPosition = np.position
+            clockAt = np.sampledAt
+        }
+        playing = np.isPlaying
+        track = np
+
+        if changed {
+            lines = cache[np.id] ?? []
+            if cache[np.id] == nil { load(np) } else { describe(np) }
+        }
+    }
+
+    private func describe(_ np: NowPlaying) {
+        let n = cache[np.id]?.count ?? 0
+        status = n > 0 ? "♪ \(np.title) — \(np.artist)" : "♪ \(np.title) — no lyrics found"
+    }
+
+    // MARK: Imported lyrics
+
+    private static var importFolder: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("VoxelPulse/Lyrics", isDirectory: true)
+    }
+
+    private static func importURL(for np: NowPlaying) -> URL {
+        let key = "\(np.artist) - \(np.title)"
+            .components(separatedBy: CharacterSet(charactersIn: "/:\\?%*|\"<>")).joined(separator: "_")
+        return importFolder.appendingPathComponent(key).appendingPathExtension("lrc")
+    }
+
+    /// Saves your own lyrics (LRC with timings, or plain text) for the current song.
+    func importLyrics(_ text: String) throws {
+        guard let np = track else { throw CaptureError("Play the song in Apple Music first") }
+        try FileManager.default.createDirectory(at: Self.importFolder, withIntermediateDirectories: true)
+        try text.write(to: Self.importURL(for: np), atomically: true, encoding: .utf8)
+        var parsed = LyricsParser.parseLRC(text, duration: np.duration)
+        if parsed.isEmpty { parsed = LyricsParser.approximate(text, duration: np.duration) }
+        cache[np.id] = parsed
+        lines = parsed
+        status = "♪ \(np.title) — your imported lyrics"
+    }
+
+    private func load(_ np: NowPlaying) {
+        guard loadingID != np.id else { return }
+        // Your own imported lyrics win.
+        if let text = try? String(contentsOf: Self.importURL(for: np), encoding: .utf8) {
+            var parsed = LyricsParser.parseLRC(text, duration: np.duration)
+            if parsed.isEmpty { parsed = LyricsParser.approximate(text, duration: np.duration) }
+            if !parsed.isEmpty {
+                cache[np.id] = parsed
+                lines = parsed
+                status = "♪ \(np.title) — your imported lyrics"
+                return
+            }
+        }
+        loadingID = np.id
+        status = "♪ \(np.title) — looking for lyrics…"
+        Task { [weak self] in
+            let result = await LyricsService.fetch(title: np.title, artist: np.artist, album: np.album, duration: np.duration)
+            let parsed = Self.lines(from: result, for: np)
+            guard let self else { return }
+            self.cache[np.id] = parsed
+            if self.loadingID == np.id { self.loadingID = nil }
+            if self.track?.id == np.id {
+                self.lines = parsed
+                self.describe(np)
+                if result?.synced == nil, !parsed.isEmpty {
+                    self.status = "♪ \(np.title) — approximate timing (no synced lyrics)"
+                }
+            }
+        }
+    }
+
+    private nonisolated static func lines(from result: LyricsService.Result?, for np: NowPlaying) -> [LyricLine] {
+        if let synced = result?.synced {
+            let parsed = LyricsParser.parseLRC(synced, duration: np.duration)
+            if !parsed.isEmpty { return parsed }
+        }
+        // Fall back to the lyrics stored in the Music library, spread over the song.
+        if let plain = np.libraryLyrics ?? result?.plain {
+            return LyricsParser.approximate(plain, duration: np.duration)
+        }
+        return []
+    }
+
+    func frame(offset: Double, now: CFTimeInterval = CACurrentMediaTime()) -> LyricFrame {
+        guard let track else { return LyricFrame() }
+        var f = LyricFrame(trackID: track.id, lines: lines)
+        // A small lead makes words land with the voice rather than just after it.
+        let pos = (playing ? clockPosition + (now - clockAt) : clockPosition) + offset + 0.12
+        f.position = pos
+
+        if let i = lines.lastIndex(where: { $0.start <= pos }), pos < lines[i].end {
+            f.lineIndex = i
+            f.wordIndex = lines[i].words.lastIndex(where: { $0.start <= pos }) ?? 0
+        }
+        // Title card for the first seconds of a song (until the first line), or
+        // for the first 8 s when no lyrics exist.
+        let firstLine = lines.first?.start ?? 8
+        if f.lineIndex == nil, pos < min(firstLine - 0.4, 8), pos >= 0 {
+            f.titleCard = (track.title, track.artist)
+        }
+        if !playing && f.lineIndex == nil { f.titleCard = nil }
+        return f
+    }
+}

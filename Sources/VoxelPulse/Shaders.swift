@@ -1,0 +1,474 @@
+// The Metal source is compiled at launch with device.makeLibrary(source:),
+// so the app builds with plain `swift build` (no Xcode project needed).
+
+let shaderSource = #"""
+#include <metal_stdlib>
+using namespace metal;
+
+struct Uniforms {
+    float2 resolution;
+    float  time;
+    float  bass;
+    float  mid;
+    float  treble;
+    float  level;
+    float  beat;
+    int    scene;
+    float  hue;
+    float  intensity;
+    float  fade;
+    float4 viewRect;   // this display's rect inside the canvas (points, y up)
+    float2 canvas;     // size of the virtual canvas (all displays when spanning)
+    float  dim;        // 0…1, darkens busy scenes while lyrics are on screen
+    float  pad;
+    float4 glowA;      // edge glow colours (linear rgb)
+    float4 glowB;
+    float4 glowParams; // brightness, width, speed, particles (0/1)
+};
+
+struct VOut {
+    float4 pos [[position]];
+    float2 uv;
+};
+
+vertex VOut vmain(uint vid [[vertex_id]]) {
+    float2 p = float2(float((vid << 1) & 2), float(vid & 2));
+    VOut o;
+    o.pos = float4(p * 2.0 - 1.0, 0.0, 1.0);
+    o.uv = p;
+    return o;
+}
+
+// ---------------------------------------------------------------- helpers
+
+static float hash21(float2 p) {
+    p = fract(p * float2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+static float hash31(float3 p) {
+    p = fract(p * float3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.x + p.y) * p.z);
+}
+
+static float vnoise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + float2(1, 0));
+    float c = hash21(i + float2(0, 1));
+    float d = hash21(i + float2(1, 1));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// Cosine palette, squared into linear space so neons stay saturated after gamma.
+static float3 pal(float t, float hue) {
+    float3 c = 0.5 + 0.5 * cos(6.28318 * (t + hue + float3(0.0, 0.33, 0.67)));
+    return c * c;
+}
+
+static float spec(constant float* s, int i) { return s[clamp(i, 0, 31)]; }
+
+static int imod(int a, int m) { return ((a % m) + m) % m; }
+
+struct Voxel {
+    float3 col;
+    float  emit;
+};
+
+// ---------------------------------------------------------------- scenes
+// Each returns true when integer cell `ip` is solid, filling colour/emission.
+
+// 0 · Neon Avenue — flying down a street; skyscrapers bounce to the spectrum.
+static bool sceneCity(int3 ip, constant Uniforms& u, constant float* sp, thread Voxel& v) {
+    float3 p = float3(ip);
+    if (ip.y < 0) {
+        bool lane = imod(ip.x, 4) == 3 && imod(ip.z, 6) < 3;
+        v.col = float3(0.06, 0.06, 0.08);
+        v.emit = 0.0;
+        if (lane) { v.col = pal(0.15, u.hue) * 0.5; v.emit = 0.2 + 1.2 * u.bass * u.intensity; }
+        return true;
+    }
+    int2 cell = int2(floor(p.xz / 4.0));
+    if (cell.x == 0) return false;            // the avenue we fly along
+    float2 lp = p.xz - float2(cell) * 4.0;
+    if (lp.x > 2.5 || lp.y > 2.5) return false; // side streets
+    float r = hash21(float2(cell));
+    int band = int(r * 24.0) + (abs(cell.x) > 3 ? 6 : 0);
+    float s = spec(sp, band);
+    float h = floor(2.0 + r * r * 12.0 + s * 9.0 * u.intensity);
+    if (p.y >= h) return false;
+    v.col = mix(float3(0.03, 0.035, 0.05), float3(0.07, 0.075, 0.1), r);
+    v.emit = 0.0;
+    bool window = (imod(ip.y, 2) == 1) && hash31(p) > 0.62;
+    if (window) {
+        v.col = pal(r * 0.6 + p.y * 0.015, u.hue);
+        v.emit = 0.35 + 1.6 * s * u.intensity;
+    }
+    if (p.y == h - 1.0) {                        // glowing roof line
+        v.col = pal(r + 0.5, u.hue);
+        v.emit = 0.6 + 2.0 * s * u.intensity;
+    }
+    return true;
+}
+
+// 1 · Pulse Terrain — voxel landscape breathing with the bass.
+static bool sceneTerrain(int3 ip, constant Uniforms& u, constant float* sp, thread Voxel& v) {
+    float3 p = float3(ip);
+    if (ip.y < -2) { v.col = float3(0.05); v.emit = 0.0; return true; }
+    float2 q = p.xz * 0.045;
+    float n = vnoise(q) * 0.6 + vnoise(q * 2.1 + 7.0) * 0.3 + vnoise(q * 4.3 + 3.0) * 0.1;
+    float h = floor(n * 22.0 - 4.0 + u.bass * 4.0 * u.intensity);
+    float water = 4.0;
+    if (p.y < h) {
+        float k = p.y / 18.0;
+        float3 grass = mix(float3(0.04, 0.12, 0.06), pal(0.35, u.hue) * 0.4, 0.35);
+        float3 rock = float3(0.12, 0.11, 0.11);
+        float3 snow = float3(0.7, 0.72, 0.8);
+        v.col = k < 0.45 ? grass : (k < 0.75 ? rock : snow);
+        v.col *= 0.85 + 0.15 * hash31(p);
+        v.emit = 0.0;
+        if (p.y == h - 1.0 && hash31(p * 1.7) > 0.975) {       // fireflies on the ground
+            v.col = pal(hash31(p), u.hue);
+            v.emit = 1.0 + 3.0 * u.treble * u.intensity;
+        }
+        return true;
+    }
+    if (p.y < water) {
+        int band = int(fract(p.x * 0.02 + p.z * 0.013) * 31.0);
+        float s = spec(sp, band);
+        v.col = mix(float3(0.01, 0.04, 0.12), pal(0.6, u.hue), 0.3);
+        v.emit = 0.15 + 1.2 * s * u.intensity * step(0.6, hash31(p + floor(u.time * 4.0)));
+        return true;
+    }
+    return false;
+}
+
+// 2 · Spectrum Field — a 3D equaliser with ripples travelling outwards.
+static bool sceneSpectrum(int3 ip, constant Uniforms& u, constant float* sp, thread Voxel& v) {
+    float3 p = float3(ip);
+    if (ip.y < 0) {
+        bool grid = imod(ip.x, 2) == 1 || imod(ip.z, 2) == 1;
+        v.col = grid ? float3(0.01, 0.01, 0.02) : float3(0.03, 0.03, 0.045);
+        float d = length(p.xz);
+        v.emit = grid ? 0.0 : u.beat * 0.8 * u.intensity * exp(-abs(d - 10.0) * 0.08);
+        if (!grid) v.col = mix(v.col, pal(d * 0.02, u.hue), 0.3);
+        return true;
+    }
+    int ix = ip.x + 32;
+    if (ix < 0 || ix >= 64 || abs(ip.z) > 14) return false;
+    if ((ix & 1) == 1 || (ip.z & 1) == 1) return false;
+    int bar = ix / 2;
+    float s = spec(sp, bar);
+    float z = abs(p.z);
+    float wave = 0.7 + 0.3 * cos(z * 0.45 - u.time * 5.0);
+    float val = s * exp(-z * 0.09) * wave;
+    float h = floor(1.0 + val * 26.0 * u.intensity);
+    if (p.y >= h) return false;
+    v.col = pal(float(bar) / 40.0 + p.y * 0.02, u.hue);
+    v.emit = 0.25 + (p.y == h - 1.0 ? 2.0 : 0.6) * val;
+    return true;
+}
+
+// 3 · Bass Tunnel — the walls squeeze in on every kick.
+static bool sceneTunnel(int3 ip, constant Uniforms& u, constant float* sp, thread Voxel& v) {
+    float3 p = float3(ip) + 0.5;
+    float a = atan2(p.y, p.x);
+    float an = a / 6.28318 + 0.5;               // 0..1 around the tunnel
+    int band = int(abs(an * 2.0 - 1.0) * 31.0); // mirrored: bass at the floor
+    float s = spec(sp, band);
+    float R = 11.0 - s * 4.5 * u.intensity - u.bass * 1.5 * u.intensity;
+    float r = length(p.xy);
+    if (r < R) return false;
+    float ring = float(imod(ip.z, 10));
+    v.col = mix(float3(0.02, 0.02, 0.035), pal(an + p.z * 0.004, u.hue), 0.25);
+    v.emit = 0.0;
+    if (ring == 0.0) {
+        v.col = pal(an + u.time * 0.05, u.hue);
+        v.emit = 0.5 + 3.0 * u.bass * u.intensity;
+    } else if (r < R + 1.0 && hash31(floor(float3(ip) * 0.5) + floor(u.time * 6.0)) > 0.9) {
+        v.col = pal(an + 0.3, u.hue);
+        v.emit = 1.5 * u.treble * u.intensity;
+    }
+    return true;
+}
+
+// 4 · Resonance Orb — a blob of voxels swelling with the music, orbited by a ring.
+static bool sceneOrb(int3 ip, constant Uniforms& u, constant float* sp, thread Voxel& v) {
+    float3 p = float3(ip) + 0.5;
+    if (ip.y < -16) {
+        float d = length(p.xz);
+        bool tile = (imod(ip.x, 2) ^ imod(ip.z, 2)) == 0;
+        v.col = tile ? float3(0.015, 0.015, 0.025) : float3(0.035, 0.035, 0.05);
+        v.emit = (0.15 + u.beat * 1.2 * u.intensity) * exp(-d * 0.06);
+        v.col = mix(v.col, pal(0.1, u.hue), 0.2);
+        return true;
+    }
+    float d = length(p);
+    if (d < 20.0) {
+        float lon = atan2(p.z, p.x);
+        float lat = p.y / max(d, 0.001);
+        float n = vnoise(float2(lon * 2.0 + u.time * 0.4, lat * 4.0 - u.time * 0.3));
+        int band = int((lat * 0.5 + 0.5) * 31.0);
+        float R = 8.0 + u.bass * 3.5 * u.intensity + n * (2.0 + 5.0 * spec(sp, band) * u.intensity);
+        if (d < R) {
+            v.col = pal(d * 0.04 + n * 0.3, u.hue);
+            v.emit = d > R - 1.5 ? 0.3 + 1.8 * u.mid * u.intensity : 0.0;
+            return true;
+        }
+    }
+    float rr = length(p.xz);
+    if (rr > 17.0 && rr < 18.5) {
+        float ang = atan2(p.z, p.x);
+        float y = sin(ang * 3.0 + u.time * 0.8) * 3.0;
+        if (abs(p.y - y) < 0.8 && fract(ang * 9.549 + u.time * 0.3) > 0.35) {
+            int band = int(fract(ang / 6.28318 + 0.5) * 31.0);
+            v.col = pal(ang / 6.28318 + 0.5, u.hue);
+            v.emit = 0.6 + 2.5 * spec(sp, band) * u.intensity;
+            return true;
+        }
+    }
+    return false;
+}
+
+// 5 · Voxel Rain — glowing columns falling to the beat.
+static bool sceneRain(int3 ip, constant Uniforms& u, constant float* sp, thread Voxel& v) {
+    float3 p = float3(ip);
+    if (ip.y < 0) {
+        v.col = float3(0.015, 0.015, 0.025);
+        bool line = imod(ip.x, 8) == 0 || imod(ip.z, 8) == 0;
+        v.emit = line ? 0.05 + u.beat * 0.8 * u.intensity : 0.0;
+        if (line) v.col = pal(0.55, u.hue);
+        return true;
+    }
+    if (ip.y > 44) return false;
+    if ((ip.x & 1) == 1 || (ip.z & 1) == 1) return false;
+    float2 c = p.xz;
+    float r = hash21(c);
+    if (r < 0.8) return false;
+    int band = int(hash21(c + 3.1) * 31.0);
+    float s = spec(sp, band);
+    float speed = 8.0 + r * 14.0;
+    float len = 3.0 + hash21(c + 9.7) * 9.0 + s * 8.0 * u.intensity;
+    float head = 44.0 - fmod(u.time * speed + r * 300.0, 80.0);
+    if (p.y > head || p.y < head - len) return false;
+    float k = (head - p.y) / len;
+    v.col = pal(r * 0.5 + 0.1, u.hue);
+    v.emit = (p.y > head - 1.0 ? 3.0 : 1.1 * (1.0 - k)) * (0.4 + s * u.intensity);
+    return true;
+}
+
+static bool voxelAt(int3 ip, constant Uniforms& u, constant float* sp, thread Voxel& v) {
+    switch (u.scene) {
+        case 0: return sceneCity(ip, u, sp, v);
+        case 1: return sceneTerrain(ip, u, sp, v);
+        case 2: return sceneSpectrum(ip, u, sp, v);
+        case 3: return sceneTunnel(ip, u, sp, v);
+        case 4: return sceneOrb(ip, u, sp, v);
+        default: return sceneRain(ip, u, sp, v);
+    }
+}
+
+// Camera position, look-at target, ceiling above which rays may stop, fog density.
+static void camera(constant Uniforms& u, thread float3& ro, thread float3& ta,
+                   thread float& yMax, thread float& fog) {
+    float t = u.time;
+    switch (u.scene) {
+        case 0:
+            ro = float3(2.0 + sin(t * 0.21) * 1.2, 7.0 + sin(t * 0.13) * 2.0, t * 7.0);
+            ta = ro + float3(sin(t * 0.17) * 3.0, -3.5, 20.0);
+            yMax = 32.0; fog = 0.018; break;
+        case 1:
+            ro = float3(t * 5.0, 26.0 + sin(t * 0.1) * 4.0, t * 3.0);
+            ta = ro + float3(18.0, -12.0, 14.0);
+            yMax = 30.0; fog = 0.012; break;
+        case 2: {
+            float a = t * 0.12;
+            ro = float3(cos(a) * 46.0, 20.0 + sin(t * 0.2) * 6.0, sin(a) * 46.0);
+            ta = float3(0.0, 5.0, 0.0);
+            yMax = 30.0; fog = 0.008; break;
+        }
+        case 3:
+            ro = float3(sin(t * 0.31) * 2.5, cos(t * 0.27) * 2.5, t * 14.0);
+            ta = ro + float3(sin(t * 0.2) * 3.0, cos(t * 0.23) * 2.0, 12.0);
+            yMax = 20.0; fog = 0.03; break;
+        case 4: {
+            float a = t * 0.15;
+            ro = float3(cos(a) * 40.0, 6.0 + sin(t * 0.17) * 9.0, sin(a) * 40.0);
+            ta = float3(0.0, -1.0, 0.0);
+            yMax = 22.0; fog = 0.009; break;
+        }
+        default:
+            ro = float3(t * 2.0, 22.0, t * 3.5);
+            ta = ro + float3(10.0, -9.0, 22.0);
+            yMax = 45.0; fog = 0.014; break;
+    }
+}
+
+static float3 sky(float3 rd, constant Uniforms& u) {
+    float h = clamp(rd.y * 0.5 + 0.5, 0.0, 1.0);
+    float3 c = mix(pal(0.05, u.hue) * 0.02, float3(0.001, 0.001, 0.003), smoothstep(0.42, 0.85, h));
+    c += pal(0.6, u.hue) * 0.008 * u.level;
+    return c;
+}
+
+// ---------------------------------------------------------------- 2D backdrops
+
+// 6 · Aura — near-black with soft coloured light bleeding in from the edges.
+static float3 aura(float2 uv, constant Uniforms& u, constant float* sp) {
+    float aspect = u.canvas.x / u.canvas.y;
+    float3 col = float3(0.002, 0.002, 0.005);
+    for (int i = 0; i < 5; i++) {
+        float fi = float(i);
+        float a = fi * 1.2566 + u.time * (0.04 + 0.015 * fi) + sin(u.time * 0.11 + fi) * 0.6;
+        float2 p = float2(cos(a) * 0.75 * aspect, sin(a) * 0.72);
+        float r = 0.28 + 0.08 * sin(u.time * 0.3 + fi * 2.0) + 0.18 * spec(sp, i * 6) * u.intensity;
+        float d = length(uv - p);
+        col += pal(fi * 0.17 + 0.05, u.hue) * exp(-d * d / (r * r)) * (0.03 + 0.22 * u.bass * u.intensity);
+    }
+    float c = length(uv / float2(aspect * 0.5, 0.5));
+    col *= smoothstep(0.35, 1.1, c);                       // keep the middle dark for text
+    col += (hash21(uv * 731.0 + fract(u.time * 7.0) * 91.0) - 0.5) * 0.003; // film grain
+    return max(col, 0.0);
+}
+
+// 7 · Warp — electric blue with light streaks rushing outwards, faster on the bass.
+static float3 warp(float2 uv, constant Uniforms& u, constant float* sp) {
+    float r = length(uv);
+    float a = atan2(uv.y, uv.x);
+    float3 deep = mix(float3(0.0015, 0.002, 0.05), pal(0.62, u.hue) * 0.03, 0.2);
+    float3 col = mix(deep * 2.2, deep, smoothstep(0.0, 1.1, r));
+    float speed = 0.12 + 0.9 * u.bass * u.intensity;
+    for (int l = 0; l < 3; l++) {
+        float fl = float(l);
+        float n = 80.0 + 45.0 * fl;
+        float sector = floor((a / 6.28318 + 0.5) * n);
+        float h = hash21(float2(sector, fl * 7.1));
+        if (h < 0.6) continue;
+        float ac = (sector + 0.5) / n * 6.28318 - 3.14159;
+        float across = abs(a - ac) * r;
+        float z = fract(h * 13.7 + u.time * speed * (0.5 + h));
+        float head = z * z * 1.9;
+        float len = 0.04 + 0.3 * z;
+        float along = smoothstep(head - len, head, r) * step(r, head);
+        float w = 0.0012 + 0.002 * z;
+        col += float3(0.5, 0.65, 1.0) * along * smoothstep(w, 0.0, across) * z * 1.2;
+    }
+    col += deep * 3.0 * u.beat * u.intensity * exp(-r * 1.5);
+    return col;
+}
+
+// ---------------------------------------------------------------- edge glow
+
+// Light flowing around the edges of each display, breathing with the music.
+static float3 edgeGlow(float2 q, constant Uniforms& u) {
+    if (u.glowParams.x <= 0.0) return float3(0);
+    float aspect = u.viewRect.z / max(u.viewRect.w, 1.0);
+    float2 p = float2(q.x * aspect, q.y);
+    // Smooth minimum of the four edge distances, so corners round off.
+    float k = 30.0;
+    float e = -log(exp(-k * p.x) + exp(-k * (aspect - p.x)) + exp(-k * p.y) + exp(-k * (1.0 - p.y))) / k;
+    e = max(e, 0.0);
+    float width = 0.03 * u.glowParams.y * (1.0 + 0.7 * u.bass * u.intensity);
+    float g = exp(-e / max(width, 0.002));
+
+    float a = atan2(q.y - 0.5, (q.x - 0.5) * aspect) / 6.28318 + 0.5;
+    float flow = 0.5 + 0.5 * sin((a * 2.0 - u.time * 0.08 * u.glowParams.z) * 6.28318);
+    float3 c = mix(u.glowA.rgb, u.glowB.rgb, flow);
+    float breathe = 0.5 + 0.6 * u.level + 0.6 * u.beat * u.intensity;
+    float3 col = c * g * u.glowParams.x * breathe * 0.7;
+
+    if (u.glowParams.w > 0.5) {
+        float2 pp = p * 70.0 + float2(0.0, u.time * 0.6 * u.glowParams.z);
+        float2 cell = floor(pp);
+        float h = hash21(cell);
+        float2 f = fract(pp) - 0.5;
+        float twinkle = 0.5 + 0.5 * sin(u.time * (2.0 + h * 5.0) + h * 40.0);
+        float spark = step(0.965, h) * smoothstep(0.3, 0.0, length(f)) * twinkle;
+        col += mix(c, float3(1.0), 0.4) * spark * exp(-e / (width * 1.4)) * 1.6 * u.glowParams.x;
+    }
+    return col;
+}
+
+// ---------------------------------------------------------------- voxel renderer
+
+static float3 renderVoxels(float2 uv, constant Uniforms& u, constant float* sp) {
+    float3 ro, ta; float yMax, fog;
+    camera(u, ro, ta, yMax, fog);
+    float3 fw = normalize(ta - ro);
+    float3 rt = normalize(cross(float3(0, 1, 0), fw));
+    float3 up = cross(fw, rt);
+    float focal = 1.25 - 0.06 * u.beat * u.intensity;   // little zoom punch on beats
+    focal *= max(1.0, (u.canvas.x / u.canvas.y) / 2.4);  // keep spans from going fish-eye
+    float3 rd = normalize(uv.x * rt + uv.y * up + focal * fw);
+    rd = select(rd, float3(1e-5), abs(rd) < 1e-5);
+
+    // Amanatides–Woo voxel traversal.
+    int3 mp = int3(floor(ro));
+    float3 dd = abs(1.0 / rd);
+    float3 sg = sign(rd);
+    int3 rs = int3(sg);
+    float3 sd = (sg * (float3(mp) - ro) + sg * 0.5 + 0.5) * dd;
+    bool3 m = bool3(false);
+    Voxel vox; vox.col = float3(0); vox.emit = 0.0;
+    bool hit = false;
+    for (int i = 0; i < 220; i++) {
+        if (voxelAt(mp, u, sp, vox)) { hit = true; break; }
+        m = sd.xyz <= min(sd.yzx, sd.zxy);
+        sd += select(float3(0), dd, m);
+        mp += select(int3(0), rs, m);
+        if ((float(mp.y) > yMax && rd.y > 0.0) || mp.y < -64) break;
+    }
+
+    float3 bg = sky(rd, u);
+    float3 col = bg;
+    if (hit) {
+        float3 mf = select(float3(0), float3(1), m);
+        float t = dot(sd - dd, mf);
+        float3 n = -sg * mf;
+        float3 hp = ro + rd * t;
+
+        // Voxel edge outlines.
+        float3 f = abs(fract(hp) - 0.5) * 2.0 * (1.0 - mf);
+        float edge = smoothstep(0.82, 0.97, max(f.x, max(f.y, f.z)));
+
+        float3 L = normalize(float3(0.45, 0.85, 0.3));
+        float dif = clamp(dot(n, L), 0.0, 1.0);
+        float amb = 0.10 + 0.06 * n.y;
+        float side = 0.85 + 0.15 * abs(n.x);
+        col = vox.col * (amb + dif * 0.45) * side;
+        col *= 1.0 - edge * 0.45;
+        col += vox.col * vox.emit * (1.0 + edge * 0.6);
+
+        float fogAmt = 1.0 - exp(-t * fog);
+        col = mix(col, bg, fogAmt);
+    }
+    col += pal(0.1, u.hue) * u.beat * 0.05 * u.intensity;
+    return col * (1.0 - 0.45 * u.dim);
+}
+
+fragment float4 fmain(VOut in [[stage_in]],
+                      constant Uniforms& u [[buffer(0)]],
+                      constant float* sp [[buffer(1)]]) {
+    // Position on the (possibly multi-display) canvas.
+    float2 g = u.viewRect.xy + in.uv * u.viewRect.zw;
+    float2 uv = (g - 0.5 * u.canvas) / u.canvas.y;
+
+    float3 col;
+    if (u.scene == 6) col = aura(uv, u, sp);
+    else if (u.scene == 7) col = warp(uv, u, sp);
+    else col = renderVoxels(uv, u, sp);
+
+    // Vignette, tonemap, gamma.
+    float2 q = in.uv;
+    if (u.scene < 6) col *= 0.55 + 0.45 * pow(16.0 * q.x * q.y * (1.0 - q.x) * (1.0 - q.y), 0.2);
+    col += edgeGlow(q, u);
+    col = 1.0 - exp(-col * 1.6);
+    col = pow(max(col, 0.0), float3(1.0 / 2.2));
+    col *= u.fade;
+    return float4(col, 1.0);
+}
+"""#

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>VoxelPulse</string>
+    <key>CFBundleDisplayName</key>
+    <string>VoxelPulse</string>
+    <key>CFBundleIdentifier</key>
+    <string>app.voxelpulse.VoxelPulse</string>
+    <key>CFBundleExecutable</key>
+    <string>VoxelPulse</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.4</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>VoxelPulse listens to the audio your Mac plays so the wallpaper can react to the music. Audio is analysed on-device and never recorded or sent anywhere.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>VoxelPulse asks Apple Music which song is playing and where it is in the song, so the lyrics on your wallpaper stay in sync.</string>
+    <key>VPUpdateRepo</key>
+    <string></string>
+    <key>VPUpdatePublicKey</key>
+    <string></string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>VoxelPulse can use the microphone as an alternative audio source so the wallpaper reacts to sound in the room.</string>
+</dict>
+</plist>
