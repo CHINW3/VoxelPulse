@@ -889,6 +889,17 @@ struct StyleCard: View {
                 Text("S H I N E").font(.system(size: 15, weight: .light, design: .serif)).foregroundStyle(.white)
                 Rectangle().fill(pink).frame(width: 60, height: 1)
             }
+        case .newspaper:
+            ZStack {
+                Rectangle().fill(Color(red: 0.93, green: 0.91, blue: 0.85)).frame(width: 96, height: 50)
+                VStack(spacing: 1) {
+                    Text("The Daily Lyric").font(.custom("Didot-Bold", size: 10))
+                    Rectangle().frame(width: 80, height: 1)
+                    Text("LET IT SHINE").font(.custom("Didot-Bold", size: 13))
+                }
+                .foregroundStyle(.black)
+            }
+            .rotationEffect(.degrees(-4))
         case .journal:
             ZStack {
                 RoundedRectangle(cornerRadius: 3).fill(Color(red: 0.98, green: 0.95, blue: 0.88))

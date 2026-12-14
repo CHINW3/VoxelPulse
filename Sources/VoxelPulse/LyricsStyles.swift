@@ -119,6 +119,7 @@ extension LyricsOverlayView {
     func clearStyles() {
         if let p = journalPage { dismiss(p, dy: -H * 0.05, duration: 0.4) }
         journalPage = nil
+        newsHeadline = nil
         if let u = upNextLayer { dismiss(u) }
         upNextLayer = nil
         upNextText = ""

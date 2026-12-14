@@ -385,3 +385,163 @@ extension LyricsOverlayView {
         }
     }
 }
+
+// MARK: - Newspaper
+
+extension LyricsOverlayView {
+    func serif(_ size: CGFloat, bold: Bool) -> NSFont {
+        let names = bold ? ["Didot-Bold", "TimesNewRomanPS-BoldMT", "Georgia-Bold"]
+                         : ["Georgia", "TimesNewRomanPSMT", "Didot"]
+        for n in names { if let f = NSFont(name: n, size: size) { return f } }
+        return NSFont.systemFont(ofSize: size, weight: bold ? .heavy : .regular)
+    }
+
+    private func newsText(_ s: String, _ f: NSFont, color: CGColor, width: CGFloat? = nil) -> CATextLayer {
+        let t = CATextLayer()
+        t.string = s
+        t.font = f
+        t.fontSize = f.pointSize
+        t.foregroundColor = color
+        t.contentsScale = scale
+        t.alignmentMode = .center
+        if let width {
+            t.isWrapped = true
+            let r = (s as NSString).boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
+                                                 options: [.usesLineFragmentOrigin], attributes: [.font: f])
+            t.bounds = CGRect(x: 0, y: 0, width: width, height: ceil(r.height) + 4)
+        } else {
+            let sz = (s as NSString).size(withAttributes: [.font: f])
+            t.bounds = CGRect(x: 0, y: 0, width: ceil(sz.width) + 6, height: ceil(sz.height) + 2)
+        }
+        return t
+    }
+
+    /// Newspaper — a front page spins in; each sung line is printed as the headline,
+    /// word by word, and older lines drop into the columns below.
+    func newspaper(_ line: LyricLine, wi: Int, lineChanged: Bool) {
+        let pageW = min(W * 0.6, H * 0.95)
+        let pageH = pageW * 0.78
+        let ink = CGColor(red: 0.08, green: 0.07, blue: 0.06, alpha: 1)
+        let paper = CGColor(red: 0.93, green: 0.91, blue: 0.85, alpha: 1)
+
+        if journalPage == nil {
+            let page = CALayer()
+            page.bounds = CGRect(x: 0, y: 0, width: pageW, height: pageH)
+            page.position = CGPoint(x: W / 2, y: H / 2)
+            page.backgroundColor = paper
+            page.shadowColor = CGColor(gray: 0, alpha: 1)
+            page.shadowOpacity = 0.6
+            page.shadowRadius = 26
+            page.shadowOffset = CGSize(width: 0, height: -10)
+
+            // Masthead
+            let title = newsText("The Daily Lyric", serif(pageH * 0.1, bold: true), color: ink)
+            title.position = CGPoint(x: pageW / 2, y: pageH * 0.88)
+            page.addSublayer(title)
+            let df = DateFormatter()
+            df.dateFormat = "EEEE, MMMM d, yyyy"
+            let np = trackTitle.isEmpty ? "" : "  ·  NOW PLAYING: \(trackTitle.uppercased())"
+            let dateline = newsText(df.string(from: Date()).uppercased() + np, serif(pageH * 0.026, bold: false), color: ink)
+            dateline.position = CGPoint(x: pageW / 2, y: pageH * 0.785)
+            if dateline.bounds.width > pageW * 0.9 { dateline.bounds.size.width = pageW * 0.9; dateline.truncationMode = .end }
+            page.addSublayer(dateline)
+            for (y, h) in [(pageH * 0.81, 2.0), (pageH * 0.76, 1.0), (pageH * 0.755, 1.0)] {
+                let rule = CALayer()
+                rule.backgroundColor = ink
+                rule.frame = CGRect(x: pageW * 0.05, y: y, width: pageW * 0.9, height: CGFloat(h))
+                page.addSublayer(rule)
+            }
+            // Column dividers for the "stories" below the headline.
+            for k in 1..<3 {
+                let col = CALayer()
+                col.backgroundColor = CGColor(gray: 0.1, alpha: 0.35)
+                col.frame = CGRect(x: pageW * (0.05 + 0.3 * CGFloat(k)), y: pageH * 0.06, width: 1, height: pageH * 0.28)
+                page.addSublayer(col)
+            }
+            stage.addSublayer(page)
+
+            // The classic spinning newspaper.
+            let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+            spin.fromValue = -.pi * 6.0
+            spin.toValue = -0.02
+            let grow = CABasicAnimation(keyPath: "transform.scale")
+            grow.fromValue = 0.02
+            grow.toValue = 1
+            let g = CAAnimationGroup()
+            g.animations = [spin, grow]
+            g.duration = 0.9
+            g.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            page.add(g, forKey: "spin")
+            page.transform = CATransform3DMakeRotation(-0.02, 0, 0, 1)
+            journalPage = page
+            newsStories = []
+        }
+        guard let page = journalPage else { return }
+
+        if lineChanged {
+            // Yesterday's headline becomes a story in the columns.
+            if let old = newsHeadline {
+                let text = old.compactMap { $0.string as? String }.joined(separator: " ")
+                old.forEach { $0.removeFromSuperlayer() }
+                let story = newsText(text, serif(pageH * 0.034, bold: true), color: ink, width: pageW * 0.27)
+                page.addSublayer(story)
+                newsStories.insert(story, at: 0)
+                if newsStories.count > 3 { newsStories.removeLast().removeFromSuperlayer() }
+                CATransaction.begin()
+                CATransaction.setAnimationDuration(0.35)
+                for (k, s) in newsStories.enumerated() {
+                    s.position = CGPoint(x: pageW * (0.2 + 0.3 * CGFloat(k)), y: pageH * 0.34 - s.bounds.height / 2)
+                }
+                CATransaction.commit()
+                animate(story, "opacity", from: 0, to: 1, duration: 0.3)
+            }
+            newsHeadline = []
+            // Size the headline so the whole line fits on at most two rows.
+            var size = pageH * 0.13
+            let wide = pageW * 0.88
+            while size > pageH * 0.05,
+                  (line.text.uppercased() as NSString).size(withAttributes: [.font: serif(size, bold: true)]).width > wide * 1.9 {
+                size *= 0.92
+            }
+            journalSize = size
+            journalFilled = 0
+            journalX = 0
+            journalRow = 0
+        }
+
+        let f = serif(journalSize, bold: true)
+        let rowY = [pageH * 0.64, pageH * 0.64 - journalSize * 1.05]
+        while journalFilled <= wi, journalFilled < line.words.count {
+            let i = journalFilled
+            let word = line.words[i].text.uppercased()
+            let t = newsText(word, f, color: i == wi ? ink : ink)
+            let spaceW = journalSize * 0.28
+            if journalX + t.bounds.width > pageW * 0.88, journalRow == 0 {
+                journalRow = 1
+                journalX = 0
+            }
+            t.anchorPoint = CGPoint(x: 0, y: 0.5)
+            t.position = CGPoint(x: pageW * 0.06 + journalX, y: rowY[journalRow])
+            page.addSublayer(t)
+            newsHeadline?.append(t)
+            journalX += t.bounds.width + spaceW
+            // Each word is stamped onto the page.
+            animate(t, "transform.scale", from: 1.6, to: 1, duration: 0.14, timing: .easeIn)
+            animate(t, "opacity", from: 0, to: 1, duration: 0.1)
+            journalFilled += 1
+        }
+        // Centre each headline row as it grows.
+        if let words = newsHeadline {
+            for row in 0...1 {
+                let rowWords = words.filter { abs($0.position.y - rowY[row]) < 1 }
+                guard let first = rowWords.first, let last = rowWords.last else { continue }
+                let width = last.frame.maxX - first.frame.minX
+                let shift = (pageW - width) / 2 - first.frame.minX
+                CATransaction.begin()
+                CATransaction.setAnimationDuration(0.15)
+                for w in rowWords { w.position.x += shift }
+                CATransaction.commit()
+            }
+        }
+    }
+}

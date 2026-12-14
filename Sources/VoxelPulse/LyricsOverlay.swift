@@ -57,6 +57,10 @@ final class LyricsOverlayView: NSView {
     var journalFilled = 0
     var journalX: CGFloat = 0
     var journalSize: CGFloat = 20
+    // Newspaper
+    var newsHeadline: [CATextLayer]?
+    var newsStories: [CATextLayer] = []
+    var trackTitle = ""
 
     // Spotlight
     var spotCurrent: CATextLayer?
@@ -133,6 +137,7 @@ final class LyricsOverlayView: NSView {
         // Title card
         if let card = f.titleCard, f.lineIndex == nil {
             if titleCard == nil { showTitle(card.title, card.artist) }
+            trackTitle = card.title
         } else if titleCard != nil {
             hideTitle()
         }
@@ -179,6 +184,8 @@ final class LyricsOverlayView: NSView {
                     poster(line, wi: wi, lineChanged: lineChanged)
                 case .journal:
                     journal(line, wi: wi, lineChanged: lineChanged)
+                case .newspaper:
+                    newspaper(line, wi: wi, lineChanged: lineChanged)
                 case .off:
                     break
                 }

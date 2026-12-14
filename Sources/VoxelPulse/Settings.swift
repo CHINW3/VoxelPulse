@@ -57,11 +57,11 @@ enum LyricStyle: String, CaseIterable {
     case neon, flip, wave, cinematic
     // The whole line, animated word by word.
     case line, karaoke, marker, typewriter, collage, cloud, chroma, stars, tunnel, scroll
-    case gradient, poster, journal
+    case gradient, poster, journal, newspaper
     case off
 
     static let singleWord: [LyricStyle] = [.neon, .flip, .wave, .cinematic, .spotlight, .slam, .streak, .tilt, .bounce, .ripple, .aperture, .shatter, .springy, .ticker]
-    static let wholeLine: [LyricStyle] = [.journal, .gradient, .poster, .line, .karaoke, .marker, .typewriter, .collage, .cloud, .chroma, .stars, .tunnel, .scroll]
+    static let wholeLine: [LyricStyle] = [.newspaper, .journal, .gradient, .poster, .line, .karaoke, .marker, .typewriter, .collage, .cloud, .chroma, .stars, .tunnel, .scroll]
 
     /// Short name, e.g. "Neon".
     var name: String { String(title.split(separator: ":").first ?? Substring(title)) }
@@ -78,7 +78,8 @@ enum LyricStyle: String, CaseIterable {
         case .flip: return "Flip: words flip over in 3D"
         case .wave: return "Wave: letters rise on a wave"
         case .cinematic: return "Cinematic: film-title type with a focus pull"
-        case .journal: return "Journal: handwritten on a notebook page"
+        case .newspaper: return "Newspaper: every line is front-page news"
+        case .journal: return "Notebook: handwritten on a notebook page"
         case .gradient: return "Gradient: words fill with flowing colour"
         case .poster: return "Poster: words stack like a gig poster"
         case .spotlight: return "Spotlight: big word, trail above"
