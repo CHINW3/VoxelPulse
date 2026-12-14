@@ -5,7 +5,7 @@ from Apple Music, spread across all of your displays.
 
 - **8 scenes rendered in Metal**: six voxel worlds (Neon Avenue, Pulse
   Terrain, Spectrum Field, Bass Tunnel, Resonance Orb, Voxel Rain) and two
-  smooth backdrops made for lyrics (**Aura**, **Silk**, **Liquid**, **Bokeh Lights**, **Aurora**).
+  smooth backdrops made for lyrics (**Aura**, **Silk**, **Liquid**, **Bokeh Lights**, **Aurora**, **Waves**, **Nebula**, and **Album Glow**, which turns the song's cover art into the background).
 - **Reacts to everything your Mac plays**: Apple Music, Spotify, YouTube,
   anything. A Core Audio system tap analyses it on-device into 32 bands,
   bass/mid/treble and beats. Nothing is recorded.
@@ -116,6 +116,8 @@ option, in tabs:
 | ⌃⌥ P | Pause the wallpaper |
 | ⌃⌥ , | Settings |
 | ⌃⌥ T | Tap to Sync |
+| ⌃⌥ Space | Play / pause the music |
+| ⌃⌥ N / ⌃⌥ B | Next / previous song |
 
 ## Tips
 
