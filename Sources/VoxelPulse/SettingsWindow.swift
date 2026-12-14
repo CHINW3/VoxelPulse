@@ -239,7 +239,8 @@ struct SimpleSettingsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 18) {
+                hero
                 if !welcomeShown { welcome }
                 if let problem = model.musicProblem { problemBanner(problem) }
                 nowPlayingCard
@@ -349,8 +350,34 @@ struct SimpleSettingsView: View {
                     }
                 }
             }
-            .padding(20)
+            .padding(22)
         }
+        .background(PremiumBackdrop())
+    }
+
+    /// Big gradient title, like an app's welcome screen.
+    private var hero: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(LinearGradient(colors: [Color(red: 1, green: 0.3, blue: 0.75), Color(red: 0.35, green: 0.4, blue: 1)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                Image(systemName: "waveform").font(.system(size: 24, weight: .bold)).foregroundStyle(.white)
+            }
+            .frame(width: 52, height: 52)
+            .shadow(color: Color(red: 0.8, green: 0.3, blue: 1).opacity(0.5), radius: 12, y: 4)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("VoxelPulse")
+                    .font(.system(size: 28, weight: .heavy, design: .rounded))
+                    .foregroundStyle(LinearGradient(colors: [.white, Color(red: 0.85, green: 0.75, blue: 1)],
+                                                    startPoint: .leading, endPoint: .trailing))
+                Text("Your music, alive on your desktop")
+                    .font(.callout).foregroundStyle(.white.opacity(0.6))
+            }
+            Spacer()
+        }
+        .padding(.top, 18)
+        .padding(.bottom, 4)
     }
 
     private var welcome: some View {
@@ -435,12 +462,20 @@ struct SimpleSettingsView: View {
 
     private func card<Content: View>(_ title: String, _ icon: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(title, systemImage: icon).font(.title3.weight(.semibold))
+            Label(title, systemImage: icon)
+                .font(.system(.title3, design: .rounded).weight(.bold))
+                .symbolRenderingMode(.hierarchical)
             content()
         }
-        .padding(16)
+        .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(0.04)))
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.04)],
+                                                 startPoint: .top, endPoint: .bottom), lineWidth: 1))
+                .shadow(color: .black.opacity(0.35), radius: 14, y: 6))
     }
 
     private func swatch(_ index: Int, hue: Double?) -> some View {
@@ -727,7 +762,10 @@ final class SettingsWindowController {
         if window == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
             w.title = "VoxelPulse Settings"
-            w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+            w.titlebarAppearsTransparent = true
+            w.titleVisibility = .hidden
+            w.appearance = NSAppearance(named: .darkAqua)
             w.setContentSize(NSSize(width: 620, height: 720))
             w.isReleasedWhenClosed = false
             w.center()
@@ -744,5 +782,32 @@ final class SettingsWindowController {
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+
+/// Dark backdrop with slow-moving coloured light, behind the simple settings.
+struct PremiumBackdrop: View {
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
+            let t = ctx.date.timeIntervalSinceReferenceDate
+            ZStack {
+                Color(red: 0.04, green: 0.03, blue: 0.08)
+                blob(Color(red: 1, green: 0.25, blue: 0.7), x: 0.15 + 0.1 * sin(t * 0.13), y: 0.1 + 0.06 * cos(t * 0.11))
+                blob(Color(red: 0.3, green: 0.4, blue: 1), x: 0.9 + 0.08 * cos(t * 0.09), y: 0.45 + 0.1 * sin(t * 0.12))
+                blob(Color(red: 0.6, green: 0.2, blue: 1), x: 0.3 + 0.1 * cos(t * 0.07), y: 0.95 + 0.05 * sin(t * 0.1))
+            }
+        }
+        .ignoresSafeArea()
+    }
+
+    private func blob(_ c: Color, x: Double, y: Double) -> some View {
+        GeometryReader { g in
+            Circle()
+                .fill(RadialGradient(colors: [c.opacity(0.45), c.opacity(0)], center: .center, startRadius: 0, endRadius: 260))
+                .frame(width: 520, height: 520)
+                .position(x: g.size.width * x, y: g.size.height * y)
+                .blur(radius: 30)
+        }
     }
 }
