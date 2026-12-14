@@ -240,7 +240,6 @@ struct SimpleSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                hero
                 if !welcomeShown { welcome }
                 if let problem = model.musicProblem { problemBanner(problem) }
                 nowPlayingCard
@@ -256,9 +255,9 @@ struct SimpleSettingsView: View {
                                 }
                                 .frame(maxWidth: .infinity, minHeight: 58)
                                 .background(RoundedRectangle(cornerRadius: 10)
-                                    .fill(model.scene == i ? Color.accentColor.opacity(0.25) : Color.primary.opacity(0.05)))
+                                    .fill(Color(nsColor: .controlBackgroundColor)))
                                 .overlay(RoundedRectangle(cornerRadius: 10)
-                                    .stroke(model.scene == i ? Color.accentColor : .clear, lineWidth: 2))
+                                    .stroke(model.scene == i ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: model.scene == i ? 2 : 1))
                             }
                             .buttonStyle(.plain)
                         }
@@ -334,9 +333,9 @@ struct SimpleSettingsView: View {
                                 .padding(10)
                                 .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
                                 .background(RoundedRectangle(cornerRadius: 10)
-                                    .fill(model.dualPreset == p ? Color.accentColor.opacity(0.25) : Color.primary.opacity(0.05)))
+                                    .fill(Color(nsColor: .controlBackgroundColor)))
                                 .overlay(RoundedRectangle(cornerRadius: 10)
-                                    .stroke(model.dualPreset == p ? Color.accentColor : .clear, lineWidth: 2))
+                                    .stroke(model.dualPreset == p ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: model.dualPreset == p ? 2 : 1))
                             }
                             .buttonStyle(.plain)
                             .disabled(model.displays.count < 2 && p != .single)
@@ -346,37 +345,11 @@ struct SimpleSettingsView: View {
             }
             .padding(22)
         }
-        .background(PremiumBackdrop())
-    }
-
-    /// Big gradient title, like an app's welcome screen.
-    private var hero: some View {
-        HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(LinearGradient(colors: [Color(red: 1, green: 0.3, blue: 0.75), Color(red: 0.35, green: 0.4, blue: 1)],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-                Image(systemName: "waveform").font(.system(size: 24, weight: .bold)).foregroundStyle(.white)
-            }
-            .frame(width: 52, height: 52)
-            .shadow(color: Color(red: 0.8, green: 0.3, blue: 1).opacity(0.5), radius: 12, y: 4)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("VoxelPulse")
-                    .font(.system(size: 28, weight: .heavy, design: .rounded))
-                    .foregroundStyle(LinearGradient(colors: [.white, Color(red: 0.85, green: 0.75, blue: 1)],
-                                                    startPoint: .leading, endPoint: .trailing))
-                Text("Your music, alive on your desktop")
-                    .font(.callout).foregroundStyle(.white.opacity(0.6))
-            }
-            Spacer()
-        }
-        .padding(.top, 18)
-        .padding(.bottom, 4)
     }
 
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Welcome to VoxelPulse", systemImage: "hand.wave.fill").font(.title2.weight(.bold))
+            Text("Getting started").font(.headline)
             VStack(alignment: .leading, spacing: 6) {
                 Text("1. Play a song in **Apple Music**. The lyrics appear on your desktop.")
                 Text("2. When macOS asks, click **Allow** (for the music and the sound).")
@@ -388,7 +361,7 @@ struct SimpleSettingsView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color.accentColor.opacity(0.15)))
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
     }
 
     private func problemBanner(_ text: String) -> some View {
@@ -451,25 +424,18 @@ struct SimpleSettingsView: View {
             }
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(0.04)))
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
     }
 
     private func card<Content: View>(_ title: String, _ icon: String, @ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(title, systemImage: icon)
-                .font(.system(.title3, design: .rounded).weight(.bold))
-                .symbolRenderingMode(.hierarchical)
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.headline)
             content()
         }
-        .padding(18)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(.ultraThinMaterial)
-                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.04)],
-                                                 startPoint: .top, endPoint: .bottom), lineWidth: 1))
-                .shadow(color: .black.opacity(0.35), radius: 14, y: 6))
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(nsColor: .separatorColor)))
     }
 
     private func swatch(_ index: Int, hue: Double?) -> some View {
@@ -479,7 +445,7 @@ struct SimpleSettingsView: View {
                 if let hue {
                     Circle().fill(Color(hue: hue.truncatingRemainder(dividingBy: 1), saturation: 0.75, brightness: 1))
                 } else {
-                    Circle().fill(AngularGradient(colors: [.pink, .orange, .yellow, .green, .blue, .purple, .pink], center: .center))
+                    Circle().fill(Color.gray)
                     Image(systemName: "photo").font(.system(size: 8, weight: .bold)).foregroundStyle(.white)
                 }
             }
@@ -756,10 +722,7 @@ final class SettingsWindowController {
         if window == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
             w.title = "VoxelPulse Settings"
-            w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-            w.titlebarAppearsTransparent = true
-            w.titleVisibility = .hidden
-            w.appearance = NSAppearance(named: .darkAqua)
+            w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             w.setContentSize(NSSize(width: 620, height: 720))
             w.isReleasedWhenClosed = false
             w.center()
@@ -776,33 +739,6 @@ final class SettingsWindowController {
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
-    }
-}
-
-
-/// Dark backdrop with slow-moving coloured light, behind the simple settings.
-struct PremiumBackdrop: View {
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate
-            ZStack {
-                Color(red: 0.04, green: 0.03, blue: 0.08)
-                blob(Color(red: 1, green: 0.25, blue: 0.7), x: 0.15 + 0.1 * sin(t * 0.13), y: 0.1 + 0.06 * cos(t * 0.11))
-                blob(Color(red: 0.3, green: 0.4, blue: 1), x: 0.9 + 0.08 * cos(t * 0.09), y: 0.45 + 0.1 * sin(t * 0.12))
-                blob(Color(red: 0.6, green: 0.2, blue: 1), x: 0.3 + 0.1 * cos(t * 0.07), y: 0.95 + 0.05 * sin(t * 0.1))
-            }
-        }
-        .ignoresSafeArea()
-    }
-
-    private func blob(_ c: Color, x: Double, y: Double) -> some View {
-        GeometryReader { g in
-            Circle()
-                .fill(RadialGradient(colors: [c.opacity(0.45), c.opacity(0)], center: .center, startRadius: 0, endRadius: 260))
-                .frame(width: 520, height: 520)
-                .position(x: g.size.width * x, y: g.size.height * y)
-                .blur(radius: 30)
-        }
     }
 }
 
@@ -851,13 +787,13 @@ struct StyleCard: View {
     let style: LyricStyle
     let selected: Bool
 
-    private let pink = Color(red: 1, green: 0.3, blue: 0.75)
-    private let blue = Color(red: 0.35, green: 0.55, blue: 1)
+    private let pink = Color.accentColor
+    private let blue = Color.secondary
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.black.opacity(0.55))
+                RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.85))
                 preview
             }
             .frame(height: 58)
@@ -866,11 +802,9 @@ struct StyleCard: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(8)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .fill(selected ? pink.opacity(0.18) : Color.white.opacity(0.04)))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .strokeBorder(selected ? AnyShapeStyle(LinearGradient(colors: [pink, blue], startPoint: .leading, endPoint: .trailing))
-                                   : AnyShapeStyle(Color.white.opacity(0.08)), lineWidth: selected ? 2 : 1))
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 8)
+            .strokeBorder(selected ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: selected ? 2 : 1))
     }
 
     /// A sample word drawn in the spirit of the style.
@@ -879,10 +813,10 @@ struct StyleCard: View {
         switch style {
         case .neon:
             Text(word).font(.system(size: 24, weight: .bold, design: .rounded)).foregroundStyle(.white)
-                .shadow(color: pink, radius: 4).shadow(color: pink, radius: 10).shadow(color: pink.opacity(0.7), radius: 18)
+                .shadow(color: pink, radius: 6)
         case .gradient, .chroma:
             Text("let it shine").font(.system(size: 18, weight: .heavy))
-                .foregroundStyle(LinearGradient(colors: [pink, .orange, blue], startPoint: .leading, endPoint: .trailing))
+                .foregroundStyle(pink)
         case .cinematic:
             VStack(spacing: 5) {
                 Rectangle().fill(pink).frame(width: 60, height: 1)
@@ -953,7 +887,7 @@ struct StyleCard: View {
             Image(systemName: "eye.slash").foregroundStyle(.secondary)
         default:
             Text(word).font(.system(size: 24, weight: .heavy)).foregroundStyle(.white)
-                .shadow(color: blue.opacity(0.6), radius: 8)
+
         }
     }
 }
