@@ -773,11 +773,11 @@ final class SettingsWindowController {
         }
         model.reload()
         // Show a Dock icon while Settings is open, so ⌘-Tab can find it.
-        NSApp.setActivationPolicy(.regular)
+        _ = NSApp.setActivationPolicy(.regular)
         if closeObserver == nil, let w = window {
             closeObserver = NotificationCenter.default.addObserver(
                 forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
-                MainActor.assumeIsolated { NSApp.setActivationPolicy(.accessory) }
+                MainActor.assumeIsolated { _ = NSApp.setActivationPolicy(.accessory) }
             }
         }
         NSApp.activate(ignoringOtherApps: true)
