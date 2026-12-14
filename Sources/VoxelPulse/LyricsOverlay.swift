@@ -48,6 +48,7 @@ final class LyricsOverlayView: NSView {
     var lineIndex: Int?
     var wordIndex: Int?
     var palette = LyricPalette.from(hue: 0)
+    var countdownLayer: CALayer?
 
     // Spotlight
     var spotCurrent: CATextLayer?
@@ -127,6 +128,8 @@ final class LyricsOverlayView: NSView {
         } else if titleCard != nil {
             hideTitle()
         }
+
+        updateCountdown(f.countdown)
 
         // Lyrics
         if let li = f.lineIndex, let wi = f.wordIndex, li < f.lines.count, wi < f.lines[li].words.count {
@@ -542,6 +545,46 @@ final class LyricsOverlayView: NSView {
     }
 
     // MARK: Title card
+
+    /// Three dots that fill up before the singing comes back after a break.
+    func updateCountdown(_ progress: Double?) {
+        guard let progress, style != .off else {
+            if let c = countdownLayer {
+                countdownLayer = nil
+                CATransaction.begin()
+                CATransaction.setAnimationDuration(0.25)
+                CATransaction.setCompletionBlock { c.removeFromSuperlayer() }
+                c.opacity = 0
+                CATransaction.commit()
+            }
+            return
+        }
+        let size = H * 0.022
+        if countdownLayer == nil {
+            let c = CALayer()
+            c.frame = CGRect(x: W / 2 - size * 3, y: H / 2 - size / 2, width: size * 6, height: size)
+            for i in 0..<3 {
+                let d = CALayer()
+                d.frame = CGRect(x: CGFloat(i) * size * 2.25, y: 0, width: size, height: size)
+                d.cornerRadius = size / 2
+                d.backgroundColor = palette.white
+                d.opacity = 0.2
+                c.addSublayer(d)
+            }
+            stage.addSublayer(c)
+            countdownLayer = c
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (i, d) in (countdownLayer?.sublayers ?? []).enumerated() {
+            let fill = min(1, max(0, progress * 3 - Double(i)))
+            d.opacity = Float(0.2 + 0.8 * fill)
+            d.backgroundColor = fill >= 1 ? palette.current : palette.white
+            let s = 1 + 0.25 * CGFloat(fill)
+            d.transform = CATransform3DMakeScale(s, s, 1)
+        }
+        CATransaction.commit()
+    }
 
     func showTitle(_ title: String, _ artist: String) {
         let card = CALayer()

@@ -14,18 +14,23 @@ enum AudioSource: String, CaseIterable {
 
 struct SceneInfo {
     let name: String
+    /// Which scene the shader draws.
+    let shader: Int
 }
 
 enum Scenes {
     static let all: [SceneInfo] = [
-        SceneInfo(name: "Neon Avenue"),
-        SceneInfo(name: "Pulse Terrain"),
-        SceneInfo(name: "Spectrum Field"),
-        SceneInfo(name: "Bass Tunnel"),
-        SceneInfo(name: "Resonance Orb"),
-        SceneInfo(name: "Voxel Rain"),
-        SceneInfo(name: "Aura (lyrics backdrop)"),
-        SceneInfo(name: "Warp (lyrics backdrop)"),
+        SceneInfo(name: "Aura", shader: 6),
+        SceneInfo(name: "Silk", shader: 8),
+        SceneInfo(name: "Liquid", shader: 9),
+        SceneInfo(name: "Bokeh Lights", shader: 10),
+        SceneInfo(name: "Aurora", shader: 11),
+        SceneInfo(name: "Neon Avenue (voxel)", shader: 0),
+        SceneInfo(name: "Pulse Terrain (voxel)", shader: 1),
+        SceneInfo(name: "Spectrum Field (voxel)", shader: 2),
+        SceneInfo(name: "Bass Tunnel (voxel)", shader: 3),
+        SceneInfo(name: "Resonance Orb (voxel)", shader: 4),
+        SceneInfo(name: "Voxel Rain (voxel)", shader: 5),
     ]
 }
 
@@ -129,6 +134,41 @@ enum LyricPosition: String, CaseIterable {
     }
 }
 
+/// One-tap layouts for two (or more) displays.
+enum DualPreset: String, CaseIterable {
+    case single, duo, visualsAndLyrics, panorama, mirror
+
+    var title: String {
+        switch self {
+        case .single: return "One Screen"
+        case .duo: return "Duo"
+        case .visualsAndLyrics: return "Visuals + Lyrics"
+        case .panorama: return "Panorama"
+        case .mirror: return "Mirror"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .single: return "Lyrics and visuals on the main screen only. Other screens keep their normal desktop picture."
+        case .duo: return "Main screen: one big word at a time. Other screen: the whole line."
+        case .visualsAndLyrics: return "Main screen: visuals only. Other screen: karaoke lyrics."
+        case .panorama: return "One background stretched across both screens, lyrics on each."
+        case .mirror: return "Both screens show exactly the same thing."
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .single: return "display"
+        case .duo: return "rectangle.split.2x1"
+        case .visualsAndLyrics: return "sparkles.tv"
+        case .panorama: return "pano"
+        case .mirror: return "rectangle.on.rectangle"
+        }
+    }
+}
+
 /// Lyric colour themes. Hue 0…1; nil = take the colours from the album artwork.
 enum LyricColors {
     static let all: [(name: String, hue: Double?)] = [
@@ -176,7 +216,7 @@ final class Settings {
 
     private init() {
         d.register(defaults: [
-            "scene": 6,
+            "sceneV2": 0,
             "audioSource": AudioSource.system.rawValue,
             "sensitivity": 1.0,
             "intensity": 1.0,
@@ -200,7 +240,10 @@ final class Settings {
             "lyricFont": LyricFont.rounded.rawValue,
             "lyricScale": 1.0,
             "lyricPosition": LyricPosition.center.rawValue,
-            "upNext": true,
+            "upNext": false,
+            "autoLatency": true,
+            "sceneEverySong": false,
+            "dualPreset": DualPreset.duo.rawValue,
             "shuffleStyles": false,
             "hideWhenPaused": true,
             "energySaver": true,
@@ -209,8 +252,8 @@ final class Settings {
     }
 
     var scene: Int {
-        get { min(max(d.integer(forKey: "scene"), 0), Scenes.all.count - 1) }
-        set { d.set(newValue, forKey: "scene") }
+        get { min(max(d.integer(forKey: "sceneV2"), 0), Scenes.all.count - 1) }
+        set { d.set(newValue, forKey: "sceneV2") }
     }
     var audioSource: AudioSource {
         get { AudioSource(rawValue: d.string(forKey: "audioSource") ?? "") ?? .system }
@@ -310,6 +353,31 @@ final class Settings {
         set { d.set(newValue.rawValue, forKey: "lyricPosition") }
     }
     /// Show the next line faintly under single-word styles.
+    /// Switch to a different background whenever the song changes.
+    var sceneEverySong: Bool {
+        get { d.bool(forKey: "sceneEverySong") }
+        set { d.set(newValue, forKey: "sceneEverySong") }
+    }
+
+    var dualPreset: DualPreset? {
+        get { DualPreset(rawValue: d.string(forKey: "dualPreset") ?? "") }
+        set { d.set(newValue?.rawValue ?? "", forKey: "dualPreset") }
+    }
+
+    /// Shift lyrics later by the speakers'/headphones' delay (Bluetooth is ~0.2 s behind).
+    var autoLatency: Bool {
+        get { d.bool(forKey: "autoLatency") }
+        set { d.set(newValue, forKey: "autoLatency") }
+    }
+
+    /// Extra timing correction per song, set with "Tap to Sync" (seconds, by track id).
+    func songOffset(_ id: String) -> Double { (d.dictionary(forKey: "songOffsets")?[id] as? Double) ?? 0 }
+    func setSongOffset(_ value: Double, for id: String) {
+        var map = d.dictionary(forKey: "songOffsets") ?? [:]
+        map[id] = abs(value) < 0.01 ? nil : value
+        d.set(map, forKey: "songOffsets")
+    }
+
     var upNext: Bool {
         get { d.bool(forKey: "upNext") }
         set { d.set(newValue, forKey: "upNext") }

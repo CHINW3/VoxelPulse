@@ -13,7 +13,7 @@ struct DisplayInfo: Identifiable, Equatable {
 @MainActor
 final class SettingsModel: ObservableObject {
     enum Change { case scene, audio, display, render, cycle, hotkeys, pause, sensitivity, other }
-    enum Action { case importLyrics, refetchLyrics, checkUpdates, openPrivacy(String) }
+    enum Action { case importLyrics, refetchLyrics, checkUpdates, openPrivacy(String), tapSync, resetSongSync, preset(DualPreset) }
 
     var onChange: ((Change) -> Void)?
     var onAction: ((Action) -> Void)?
@@ -44,6 +44,16 @@ final class SettingsModel: ObservableObject {
     @Published var upNext: Bool { didSet { s.upNext = upNext } }
     @Published var shuffleStyles: Bool { didSet { s.shuffleStyles = shuffleStyles; onChange?(.display) } }
     @Published var hideWhenPaused: Bool { didSet { s.hideWhenPaused = hideWhenPaused } }
+    @Published var autoLatency: Bool { didSet { s.autoLatency = autoLatency } }
+    @Published var dualPreset: DualPreset?
+    /// e.g. "This song: 0.3 s later · Speakers: 0.21 s"
+    @Published var syncInfo = ""
+    @Published var syncFeedback = ""
+    @Published var artwork: NSImage?
+    var artworkTrack: String?
+    /// Set when Apple Music can't be read (usually the Automation permission).
+    @Published var musicProblem: String?
+    @Published var sceneEverySong: Bool { didSet { s.sceneEverySong = sceneEverySong } }
 
     // Sound
     @Published var audioSource: AudioSource { didSet { s.audioSource = audioSource; onChange?(.audio) } }
@@ -102,6 +112,9 @@ final class SettingsModel: ObservableObject {
         upNext = s.upNext
         shuffleStyles = s.shuffleStyles
         hideWhenPaused = s.hideWhenPaused
+        autoLatency = s.autoLatency
+        sceneEverySong = s.sceneEverySong
+        dualPreset = s.dualPreset
         audioSource = s.audioSource
         sensitivity = Double(s.sensitivity)
         intensity = Double(s.intensity)
@@ -127,6 +140,7 @@ final class SettingsModel: ObservableObject {
         if paused != s.paused { paused = s.paused }
         if palette != s.palette { palette = s.palette }
         if lyricColor != s.lyricColor { lyricColor = s.lyricColor }
+        if dualPreset != s.dualPreset { dualPreset = s.dualPreset }
     }
 
     func setDisplays(_ list: [DisplayInfo]) {
@@ -149,6 +163,24 @@ final class SettingsModel: ObservableObject {
 
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
+    @AppStorage("showAdvancedSettings") private var advanced = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if advanced { AdvancedSettingsView(model: model) } else { SimpleSettingsView(model: model) }
+            Divider()
+            HStack {
+                Spacer()
+                Button(advanced ? "‹ Back to Simple Settings" : "Advanced Settings…") { advanced.toggle() }
+            }
+            .padding(10)
+        }
+        .frame(minWidth: 560, minHeight: 560)
+    }
+}
+
+struct AdvancedSettingsView: View {
+    @ObservedObject var model: SettingsModel
 
     var body: some View {
         TabView {
@@ -159,7 +191,227 @@ struct SettingsView: View {
             PerformanceTab(model: model).tabItem { Label("Performance", systemImage: "gauge.with.dots.needle.33percent") }
             GeneralTab(model: model).tabItem { Label("General", systemImage: "gearshape") }
         }
-        .frame(minWidth: 640, minHeight: 560)
+    }
+}
+
+// MARK: - Simple settings
+
+private func sceneIcon(_ shader: Int) -> String {
+    switch shader {
+    case 6: return "sparkles"
+    case 8: return "wind"
+    case 9: return "drop.fill"
+    case 10: return "circle.hexagongrid.fill"
+    case 11: return "moon.stars.fill"
+    default: return "cube.fill"
+    }
+}
+
+struct SimpleSettingsView: View {
+    @ObservedObject var model: SettingsModel
+    @AppStorage("welcomeShown") private var welcomeShown = false
+
+    private var size: Binding<Int> {
+        Binding(get: { model.lyricScale < 0.9 ? 0 : (model.lyricScale > 1.12 ? 2 : 1) },
+                set: { model.lyricScale = [0.8, 1.0, 1.25][$0] })
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                if !welcomeShown { welcome }
+                if let problem = model.musicProblem { problemBanner(problem) }
+                nowPlayingCard
+
+                card("Background", "photo.on.rectangle") {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
+                        ForEach(Array(Scenes.all.enumerated()), id: \.offset) { i, scene in
+                            Button { model.scene = i } label: {
+                                VStack(spacing: 6) {
+                                    Image(systemName: sceneIcon(scene.shader)).font(.title2)
+                                    Text(scene.name.replacingOccurrences(of: " (voxel)", with: ""))
+                                        .font(.caption).lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 58)
+                                .background(RoundedRectangle(cornerRadius: 10)
+                                    .fill(model.scene == i ? Color.accentColor.opacity(0.25) : Color.primary.opacity(0.05)))
+                                .overlay(RoundedRectangle(cornerRadius: 10)
+                                    .stroke(model.scene == i ? Color.accentColor : .clear, lineWidth: 2))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    Toggle("New background for every song", isOn: $model.sceneEverySong)
+                }
+
+                card("Lyrics", "quote.bubble") {
+                    Toggle("Show lyrics", isOn: $model.lyricsEnabled).toggleStyle(.switch)
+                    if model.lyricsEnabled {
+                        ForEach(model.displays) { d in
+                            Picker(model.displays.count > 1 ? (d.isMain ? "Main screen" : d.id) : "Style",
+                                   selection: model.styleBinding(d)) {
+                                ForEach(LyricStyle.singleWord + LyricStyle.wholeLine, id: \.self) { Text($0.title).tag($0) }
+                                Text(LyricStyle.off.title).tag(LyricStyle.off)
+                            }
+                        }
+                        HStack {
+                            Text("Colour")
+                            Spacer()
+                            ForEach(Array(LyricColors.all.enumerated()), id: \.offset) { i, c in
+                                swatch(i, hue: c.hue)
+                            }
+                        }
+                        Picker("Size", selection: size) {
+                            Text("Small").tag(0); Text("Medium").tag(1); Text("Large").tag(2)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                }
+
+                card("Sync", "metronome") {
+                    Text("Press **Tap to Sync** the moment you hear a new line start. VoxelPulse lines the lyrics up and remembers it for this song.")
+                        .font(.callout).foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        Button { model.onAction?(.tapSync) } label: {
+                            Label("Tap to Sync", systemImage: "hand.tap.fill").frame(minWidth: 150, minHeight: 30)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .keyboardShortcut(.space, modifiers: [])
+                        Button("Earlier") { model.lyricOffset = min(2, model.lyricOffset + 0.1) }
+                        Button("Later") { model.lyricOffset = max(-2, model.lyricOffset - 0.1) }
+                        Button("Reset") {
+                            model.lyricOffset = 0
+                            model.onAction?(.resetSongSync)
+                        }
+                    }
+                    if !model.syncFeedback.isEmpty {
+                        Text(model.syncFeedback).font(.callout.weight(.medium))
+                    }
+                    Text(model.syncInfo).font(.caption).foregroundStyle(.secondary)
+                }
+
+                card("Screens", "rectangle.split.2x1") {
+                    if model.displays.count < 2 {
+                        Text("One display connected. The two-screen layouts switch on when you plug in another.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        ForEach(DualPreset.allCases, id: \.self) { p in
+                            Button { model.onAction?(.preset(p)) } label: {
+                                HStack(alignment: .top, spacing: 10) {
+                                    Image(systemName: p.icon).font(.title2).frame(width: 28)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(p.title).font(.headline)
+                                        Text(p.detail).font(.caption).foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(10)
+                                .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
+                                .background(RoundedRectangle(cornerRadius: 10)
+                                    .fill(model.dualPreset == p ? Color.accentColor.opacity(0.25) : Color.primary.opacity(0.05)))
+                                .overlay(RoundedRectangle(cornerRadius: 10)
+                                    .stroke(model.dualPreset == p ? Color.accentColor : .clear, lineWidth: 2))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(model.displays.count < 2 && p != .single)
+                        }
+                    }
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Welcome to VoxelPulse", systemImage: "hand.wave.fill").font(.title2.weight(.bold))
+            VStack(alignment: .leading, spacing: 6) {
+                Text("1. Play a song in **Apple Music**. The lyrics appear on your desktop.")
+                Text("2. When macOS asks, click **Allow** (for the music and the sound).")
+                Text("3. Words too early or late? Press **Tap to Sync** (or ⌃⌥T) as a line starts.")
+                Text("4. Everything lives in the **menu-bar icon** at the top right of your screen.")
+            }
+            .font(.callout)
+            Button("Got it") { welcomeShown = true }.buttonStyle(.borderedProminent)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.accentColor.opacity(0.15)))
+    }
+
+    private func problemBanner(_ text: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.title2).foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("VoxelPulse can't see what Apple Music is playing").font(.headline)
+                Text(text).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Fix It") { model.onAction?(.openPrivacy("Privacy_Automation")) }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.orange.opacity(0.15)))
+    }
+
+    private var nowPlayingCard: some View {
+        HStack(spacing: 14) {
+            Group {
+                if let art = model.artwork {
+                    Image(nsImage: art).resizable().aspectRatio(contentMode: .fill)
+                } else {
+                    ZStack {
+                        Color.primary.opacity(0.08)
+                        Image(systemName: "music.note").font(.title).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .frame(width: 64, height: 64)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(model.nowPlaying.isEmpty ? "Nothing playing" : model.nowPlaying)
+                    .font(.headline).lineLimit(2)
+                Text(model.nowPlaying.isEmpty ? "Start a song in Apple Music." : model.lyricsStatus)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer()
+            if !model.nowPlaying.isEmpty {
+                Button { model.onAction?(.refetchLyrics) } label: { Image(systemName: "arrow.clockwise") }
+                    .help("Wrong lyrics? Search again")
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(0.04)))
+    }
+
+    private func card<Content: View>(_ title: String, _ icon: String, @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(title, systemImage: icon).font(.title3.weight(.semibold))
+            content()
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(0.04)))
+    }
+
+    private func swatch(_ index: Int, hue: Double?) -> some View {
+        let selected = model.lyricColor == index
+        return Button { model.lyricColor = index } label: {
+            ZStack {
+                if let hue {
+                    Circle().fill(Color(hue: hue.truncatingRemainder(dividingBy: 1), saturation: 0.75, brightness: 1))
+                } else {
+                    Circle().fill(AngularGradient(colors: [.pink, .orange, .yellow, .green, .blue, .purple, .pink], center: .center))
+                    Image(systemName: "photo").font(.system(size: 8, weight: .bold)).foregroundStyle(.white)
+                }
+            }
+            .frame(width: 20, height: 20)
+            .overlay(Circle().stroke(selected ? Color.primary : .clear, lineWidth: 2).padding(-3))
+        }
+        .buttonStyle(.plain)
+        .help(LyricColors.all[index].name)
     }
 }
 
@@ -260,6 +512,8 @@ private struct LyricsTab: View {
                         Button("Reset") { model.lyricOffset = 0 }
                     }
                 }
+                Toggle("Make up for speaker/headphone delay (Bluetooth, AirPlay)", isOn: $model.autoLatency)
+                Text(model.syncInfo).font(.caption).foregroundStyle(.secondary)
                 Text("Words too early? Slide left. Too late? Slide right. Shortcuts: ⌃⌥[ and ⌃⌥].")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -415,7 +669,7 @@ final class SettingsWindowController {
             let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
             w.title = "VoxelPulse Settings"
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            w.setContentSize(NSSize(width: 680, height: 620))
+            w.setContentSize(NSSize(width: 620, height: 720))
             w.isReleasedWhenClosed = false
             w.center()
             window = w

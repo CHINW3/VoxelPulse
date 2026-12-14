@@ -27,6 +27,8 @@ struct LyricFrame {
     var titleCard: (title: String, artist: String)?
     /// Playback position in seconds (for styles that animate within a word).
     var position: Double = 0
+    /// 0…1 while counting down to the next line after a long instrumental gap.
+    var countdown: Double?
 }
 
 // MARK: - Parsing & timing
@@ -237,8 +239,13 @@ final class LyricsController {
         }
         let changed = np.id != track?.id
         let predicted = playing ? clockPosition + (np.sampledAt - clockAt) : clockPosition
-        if changed || np.isPlaying != playing || abs(predicted - np.position) > 0.35 {
+        let drift = np.position - predicted
+        if changed || np.isPlaying != playing || abs(drift) > 0.35 {
             clockPosition = np.position
+            clockAt = np.sampledAt
+        } else if abs(drift) > 0.02 {
+            // Glide toward the reported position so words never jump.
+            clockPosition = predicted + drift * 0.3
             clockAt = np.sampledAt
         }
         if np.isPlaying { pausedAt = nil } else if pausedAt == nil { pausedAt = CACurrentMediaTime() }
@@ -367,6 +374,19 @@ final class LyricsController {
         return []
     }
 
+    /// "Tap to Sync": the listener tapped just as a line started. Returns the
+    /// per-song correction that makes the nearest line start exactly there.
+    /// `base` is every other offset in use; `current` is base + this song's correction.
+    func tapSyncOffset(base: Double, current: Double, now: CFTimeInterval = CACurrentMediaTime()) -> Double? {
+        guard track != nil, playing, !lines.isEmpty else { return nil }
+        let reaction = 0.18 // people tap a little after they hear the line start
+        let raw = clockPosition + (now - clockAt) - reaction
+        let shown = raw + current
+        guard let line = lines.min(by: { abs($0.start - shown) < abs($1.start - shown) }),
+              abs(line.start - shown) < 6 else { return nil }
+        return line.start - raw - base
+    }
+
     func frame(offset: Double, hideWhenPaused: Bool = true, now: CFTimeInterval = CACurrentMediaTime()) -> LyricFrame {
         guard let track else { return LyricFrame() }
         // Paused for a few seconds: let the lyrics fade away until playback resumes.
@@ -380,6 +400,14 @@ final class LyricsController {
         if let i = lines.lastIndex(where: { $0.start <= pos }), pos < lines[i].end {
             f.lineIndex = i
             f.wordIndex = lines[i].words.lastIndex(where: { $0.start <= pos }) ?? 0
+        }
+        // Countdown dots in the last 3 s before a line that follows a long gap.
+        if f.lineIndex == nil, let next = lines.firstIndex(where: { $0.start > pos }) {
+            let gapStart = next > 0 ? lines[next - 1].end : 0
+            let left = lines[next].start - pos
+            if lines[next].start - gapStart >= 5, left <= 3, left > 0 {
+                f.countdown = 1 - left / 3
+            }
         }
         // Title card for the first seconds of a song (until the first line), or
         // for the first 8 s when no lyrics exist.

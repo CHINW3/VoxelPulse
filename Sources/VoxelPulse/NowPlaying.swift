@@ -16,6 +16,8 @@ struct NowPlaying: Equatable {
     var libraryLyrics: String?
     /// The two most vivid hues (0…1) of the album artwork, if it has any colour.
     var albumHues: (Double, Double)?
+    /// The album cover image (Apple Music only).
+    var artwork: Data?
 
     /// Playback position extrapolated to now.
     func positionNow(_ now: CFTimeInterval = CACurrentMediaTime()) -> Double {
@@ -47,6 +49,7 @@ final class NowPlayingMonitor: NSObject {
     private var lyricsCache: [String: String] = [:]
     private var artworkScript: NSAppleScript?
     private var hueCache: [String: [Double]] = [:]
+    private var artCache: [String: Data] = [:]
     private var polling = false
 
     private static let sep = "\u{1E}"
@@ -165,7 +168,10 @@ final class NowPlayingMonitor: NSObject {
                     var err: NSDictionary?
                     let data = self.artworkScript?.executeAndReturnError(&err).data ?? Data()
                     self.hueCache[np.id] = Self.dominantHues(data) ?? []
+                    if self.artCache.count > 20 { self.artCache.removeAll() }
+                    self.artCache[np.id] = data
                 }
+                if let art = self.artCache[np.id], !art.isEmpty { np.artwork = art }
                 if let h = self.hueCache[np.id], h.count == 2 { np.albumHues = (h[0], h[1]) }
                 result = np
             }

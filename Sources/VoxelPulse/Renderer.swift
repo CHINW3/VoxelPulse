@@ -202,9 +202,9 @@ final class WallpaperView: MTKView, MTKViewDelegate {
 
         var u = engine.uniforms
         u.resolution = SIMD2(Float(drawableSize.width), Float(drawableSize.height))
-        if sceneOffset != 0 {
-            u.scene = Int32((Int(u.scene) + sceneOffset) % Scenes.all.count)
-        }
+        // Settings count scenes in menu order; the shader has its own numbers.
+        let index = (Int(u.scene) + sceneOffset) % Scenes.all.count
+        u.scene = Int32(Scenes.all[index].shader)
         if let r = spanRect {
             u.viewRect = SIMD4(Float(r.minX), Float(r.minY), Float(r.width), Float(r.height))
             u.canvas = SIMD2(Float(spanCanvas.width), Float(spanCanvas.height))

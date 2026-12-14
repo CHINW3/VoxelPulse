@@ -337,32 +337,6 @@ static float3 aura(float2 uv, constant Uniforms& u, constant float* sp) {
     return max(col, 0.0);
 }
 
-// 7 · Warp — electric blue with light streaks rushing outwards, faster on the bass.
-static float3 warp(float2 uv, constant Uniforms& u, constant float* sp) {
-    float r = length(uv);
-    float a = atan2(uv.y, uv.x);
-    float3 deep = mix(float3(0.0015, 0.002, 0.05), u.glowB.rgb * 0.05, 0.35);
-    float3 col = mix(deep * 2.2, deep, smoothstep(0.0, 1.1, r));
-    float speed = 0.12 + 0.9 * u.bass * u.intensity;
-    for (int l = 0; l < 3; l++) {
-        float fl = float(l);
-        float n = 80.0 + 45.0 * fl;
-        float sector = floor((a / 6.28318 + 0.5) * n);
-        float h = hash21(float2(sector, fl * 7.1));
-        if (h < 0.6) continue;
-        float ac = (sector + 0.5) / n * 6.28318 - 3.14159;
-        float across = abs(a - ac) * r;
-        float z = fract(h * 13.7 + u.time * speed * (0.5 + h));
-        float head = z * z * 1.9;
-        float len = 0.04 + 0.3 * z;
-        float along = smoothstep(head - len, head, r) * step(r, head);
-        float w = 0.0012 + 0.002 * z;
-        col += float3(0.5, 0.65, 1.0) * along * smoothstep(w, 0.0, across) * z * 1.2;
-    }
-    col += deep * 3.0 * u.beat * u.intensity * exp(-r * 1.5);
-    return col;
-}
-
 // ---------------------------------------------------------------- edge glow
 
 // Light flowing around the edges of each display, breathing with the music.
@@ -452,6 +426,115 @@ static float3 renderVoxels(float2 uv, constant Uniforms& u, constant float* sp) 
     return col * (1.0 - 0.45 * u.dim);
 }
 
+// ---------------------------------------------------------------- smooth scenes
+
+static float fbm2(float2 p) {
+    float v = 0.0, a = 0.5;
+    for (int i = 0; i < 5; i++) {
+        v += a * vnoise(p);
+        p = p * 2.03 + float2(1.7, 9.2);
+        a *= 0.5;
+    }
+    return v;
+}
+
+// 8 · Silk — slow folds of coloured fabric, rippling with the mids.
+static float3 silk(float2 uv, constant Uniforms& u, constant float* sp) {
+    float t = u.time * 0.045;
+    float2 p = uv * 1.1;
+    float2 q = float2(fbm2(p + float2(0.0, t)), fbm2(p + float2(5.2, 1.3) - t));
+    float2 r = float2(fbm2(p + 3.0 * q + float2(1.7, 9.2) + t * 1.5 + u.bass * 0.25 * u.intensity),
+                      fbm2(p + 3.0 * q + float2(8.3, 2.8) - t));
+    float f = fbm2(p + 3.0 * r);
+    float3 col = mix(u.glowB.rgb, u.glowA.rgb, smoothstep(0.25, 0.75, r.x)) * (f * f * 0.55);
+    float folds = pow(abs(sin(f * 11.0 + t * 5.0)), 16.0);
+    col += mix(u.glowA.rgb, float3(1.0), 0.35) * folds * (0.04 + 0.22 * u.mid * u.intensity);
+    col *= 0.45 + 0.55 * smoothstep(0.05, 0.8, length(uv));
+    col += u.glowA.rgb * u.beat * 0.03 * u.intensity;
+    return max(col, 0.0);
+}
+
+// 9 · Liquid — glossy blobs that merge and split, swelling with the music.
+static float liquidMap(float3 p, constant Uniforms& u, constant float* sp) {
+    float d = 1000.0;
+    for (int i = 0; i < 4; i++) {
+        float fi = float(i);
+        float3 c = float3(sin(u.time * 0.29 + fi * 1.7) * 0.95,
+                          cos(u.time * 0.23 + fi * 2.3) * 0.45,
+                          sin(u.time * 0.17 + fi * 4.1) * 0.4);
+        float rad = 0.4 + 0.12 * spec(sp, i * 7 + 2) * u.intensity + 0.05 * u.bass;
+        float sd = length(p - c) - rad;
+        float h = clamp(0.5 + 0.5 * (sd - d) / 0.5, 0.0, 1.0);
+        d = mix(sd, d, h) - 0.5 * h * (1.0 - h);
+    }
+    return d;
+}
+
+static float3 liquid(float2 uv, constant Uniforms& u, constant float* sp) {
+    float3 ro = float3(0.0, 0.0, 3.2);
+    float3 rd = normalize(float3(uv, -1.6));
+    float3 bg = mix(u.glowB.rgb, u.glowA.rgb, 0.5) * 0.012 * (1.2 - length(uv));
+    float t = 0.0;
+    bool hit = false;
+    for (int i = 0; i < 72; i++) {
+        float d = liquidMap(ro + rd * t, u, sp);
+        if (d < 0.002) { hit = true; break; }
+        t += d;
+        if (t > 8.0) break;
+    }
+    if (!hit) return max(bg, 0.0);
+    float3 p = ro + rd * t;
+    float2 e = float2(0.002, 0.0);
+    float3 n = normalize(float3(liquidMap(p + e.xyy, u, sp) - liquidMap(p - e.xyy, u, sp),
+                                liquidMap(p + e.yxy, u, sp) - liquidMap(p - e.yxy, u, sp),
+                                liquidMap(p + e.yyx, u, sp) - liquidMap(p - e.yyx, u, sp)));
+    float3 rf = reflect(rd, n);
+    float3 env = u.glowA.rgb * pow(max(0.0, dot(rf, normalize(float3(-0.6, 0.6, 0.5)))), 5.0) * 1.4
+               + u.glowB.rgb * pow(max(0.0, dot(rf, normalize(float3(0.7, -0.3, 0.6)))), 4.0)
+               + float3(1.0) * pow(max(0.0, rf.y), 20.0) * 0.7;
+    float fres = pow(1.0 - max(0.0, dot(n, -rd)), 3.0);
+    float3 col = 0.01 + env * (0.55 + 0.9 * fres);
+    return col * (1.0 + 0.3 * u.beat * u.intensity);
+}
+
+// 10 · Bokeh — out-of-focus city lights drifting past, pulsing with the spectrum.
+static float3 bokeh(float2 uv, constant Uniforms& u, constant float* sp) {
+    float3 col = float3(0.003, 0.003, 0.006);
+    for (int l = 0; l < 3; l++) {
+        float fl = float(l);
+        float2 p = uv * (2.5 + fl * 1.8) + float2(u.time * 0.025 * (1.0 + fl), -u.time * 0.04 * (1.0 + fl * 0.5)) + fl * 11.3;
+        float2 id = floor(p);
+        float2 f = fract(p) - 0.5;
+        float h = hash21(id + fl * 17.0);
+        if (h < 0.45) continue;
+        float2 o = (float2(hash21(id + 3.1), hash21(id + 7.7)) - 0.5) * 0.3;
+        float rad = (0.12 + 0.15 * hash21(id + 1.3)) * min(1.25, 1.0 + 0.25 * spec(sp, int(h * 31.0)) * u.intensity);
+        float d = length(f - o);
+        float disc = smoothstep(rad, rad * 0.88, d) * (0.65 + 0.35 * smoothstep(rad * 0.4, rad, d));
+        float3 tint = mix(u.glowA.rgb, u.glowB.rgb, hash21(id + 9.0));
+        col += tint * disc * (0.05 + 0.14 * u.bass * u.intensity) / (1.0 + fl * 0.5);
+    }
+    return col;
+}
+
+// 11 · Aurora — curtains of light waving over a starry sky.
+static float3 aurora(float2 uv, constant Uniforms& u, constant float* sp) {
+    float3 col = mix(float3(0.001, 0.002, 0.006), float3(0.004, 0.006, 0.02), clamp(uv.y + 0.5, 0.0, 1.0));
+    float star = hash21(floor(uv * 320.0));
+    col += step(0.997, star) * 0.03 * (0.6 + 0.4 * sin(u.time * 2.0 + star * 50.0));
+    for (int i = 0; i < 4; i++) {
+        float fi = float(i);
+        float x = uv.x * (1.1 + fi * 0.3) + u.time * 0.03 * (1.0 + fi * 0.4);
+        float wave = 0.14 * sin(x * 2.0 + fi * 1.3) + 0.12 * vnoise(float2(x * 1.4, fi * 3.0 + u.time * 0.08));
+        float y = uv.y - (-0.05 + fi * 0.09) - wave;
+        float band = exp(-max(y, 0.0) * 3.5 - max(-y, 0.0) * 35.0);
+        float rays = 0.55 + 0.45 * vnoise(float2(x * 28.0, u.time * 0.35 + fi * 7.0));
+        float3 tint = mix(u.glowA.rgb, u.glowB.rgb, fi / 3.0);
+        col += tint * band * rays * (0.035 + 0.16 * spec(sp, 4 + i * 6) * u.intensity);
+    }
+    return col;
+}
+
 fragment float4 fmain(VOut in [[stage_in]],
                       constant Uniforms& u [[buffer(0)]],
                       constant float* sp [[buffer(1)]]) {
@@ -461,11 +544,15 @@ fragment float4 fmain(VOut in [[stage_in]],
 
     float3 col;
     if (u.scene == 6) col = aura(uv, u, sp);
-    else if (u.scene == 7) col = warp(uv, u, sp);
+    else if (u.scene == 8) col = silk(uv, u, sp);
+    else if (u.scene == 9) col = liquid(uv, u, sp);
+    else if (u.scene == 10) col = bokeh(uv, u, sp);
+    else if (u.scene == 11) col = aurora(uv, u, sp);
     else col = renderVoxels(uv, u, sp);
 
     // Vignette, tonemap, gamma.
     float2 q = in.uv;
+    if (u.scene >= 6) col *= 1.0 - 0.3 * u.dim;   // a little darker behind lyrics
     if (u.scene < 6) col *= 0.55 + 0.45 * pow(16.0 * q.x * q.y * (1.0 - q.x) * (1.0 - q.y), 0.2);
     col += edgeGlow(q, u);
     col = 1.0 - exp(-col * 1.6);

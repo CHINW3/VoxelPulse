@@ -5,7 +5,7 @@ from Apple Music, spread across all of your displays.
 
 - **8 scenes rendered in Metal**: six voxel worlds (Neon Avenue, Pulse
   Terrain, Spectrum Field, Bass Tunnel, Resonance Orb, Voxel Rain) and two
-  backdrops made for lyrics (**Aura**, **Warp**).
+  smooth backdrops made for lyrics (**Aura**, **Silk**, **Liquid**, **Bokeh Lights**, **Aurora**).
 - **Reacts to everything your Mac plays**: Apple Music, Spotify, YouTube,
   anything. A Core Audio system tap analyses it on-device into 32 bands,
   bass/mid/treble and beats. Nothing is recorded.
@@ -72,9 +72,30 @@ to `main`. GitHub Actions builds the app on a Mac, signs it and publishes the re
 | **Control "Music"** | To read the song and playback position for the lyrics (Privacy & Security › Automation) |
 | Microphone | Only if you pick Microphone as the audio source |
 
+## Lyrics in sync
+
+- **Tap to Sync** (menu, Settings, or ⌃⌥T anywhere): press it the moment you hear a line start.
+  VoxelPulse lines the lyrics up and remembers it for that song.
+- Bluetooth headphones, AirPods and AirPlay play the sound late; VoxelPulse reads the delay
+  from macOS and shifts the lyrics to match (turn off under Advanced › Lyrics).
+
+## Screens
+
+One tap under **Screens** (menu or Settings):
+
+| Preset | What you get |
+|---|---|
+| One Screen | Lyrics and visuals on the main screen only |
+| Duo | Main: one big word at a time · other: the whole line |
+| Visuals + Lyrics | Main: visuals only · other: karaoke |
+| Panorama | One background across both screens, lyrics on each |
+| Mirror | The same thing everywhere |
+
 ## Settings window
 
-Choose **Settings…** (⌘,) in the menu-bar icon, or press ⌃⌥, anywhere. Tabs:
+Choose **Settings…** (⌘,) in the menu-bar icon, or press ⌃⌥, anywhere. It opens on a simple
+page (background, lyrics, colour, size, Tap to Sync, screens). **Advanced Settings…** has every
+option, in tabs:
 
 - **Look:** scene, auto-change, palette, layout over several displays.
 - **Lyrics:** style per display, random style per song, colours, font, size, position,
@@ -94,6 +115,7 @@ Choose **Settings…** (⌘,) in the menu-bar icon, or press ⌃⌥, anywhere. T
 | ⌃⌥ ] / ⌃⌥ [ | Lyrics earlier / later (0.1 s) |
 | ⌃⌥ P | Pause the wallpaper |
 | ⌃⌥ , | Settings |
+| ⌃⌥ T | Tap to Sync |
 
 ## Tips
 
@@ -102,7 +124,7 @@ Choose **Settings…** (⌘,) in the menu-bar icon, or press ⌃⌥, anywhere. T
 - **Lyrics › Lyric Colours › Album Artwork** matches the text and edge glow to each song's cover.
 - **Edge Glow** sets the glow's brightness, width, speed and sparkles; choose **Off** to hide it.
 - **Display Setup › Span One Scene Across Displays** draws one continuous world over every screen.
-- Aura and Warp are the backdrops that suit lyrics best; voxel scenes darken slightly while lyrics are shown.
+- The smooth scenes (Aura, Silk, Liquid, Bokeh Lights, Aurora) suit lyrics best; voxel scenes darken slightly while lyrics are shown.
 
 ## Privacy
 

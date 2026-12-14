@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastSoundAt = CACurrentMediaTime()
     private var savingEnergy = false
     private var statusTick = 0
+    private var outputLatency = 0.0
 
     // MARK: Lifecycle
 
@@ -53,6 +54,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Updater.shared.scheduleChecks()
         setUpSettingsWindow()
         registerHotKeys()
+        outputLatency = OutputLatency.current()
+        refreshStatusIcon()
+        // First launch: open the simple settings with a short welcome.
+        if !UserDefaults.standard.bool(forKey: "welcomeOpened") {
+            UserDefaults.standard.set(true, forKey: "welcomeOpened")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.openSettings() }
+        }
 
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(screensChanged),
@@ -120,6 +128,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 ? settings.lyricStyle(forDisplay: w.displayName, isMain: w.isMainDisplay)
                 : .off
             w.lyricsWindow.setLayer(settings.lyricsLayer)
+            // One Screen mode: other displays keep their normal desktop picture.
+            if settings.dualPreset == .single && !w.isMainDisplay {
+                w.hideAll()
+            } else if !w.isVisible {
+                w.showAll()
+            }
         }
     }
 
@@ -151,9 +165,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func tickLyrics() {
         trackEnergy()
         refreshSettingsStatus()
+        if statusTick % 90 == 0 { outputLatency = OutputLatency.current() }
         if let id = lyrics.track?.id, id != lastTrackID {
+            let first = lastTrackID == nil
             lastTrackID = id
             if settings.shuffleStyles && settings.lyricsEnabled { shuffleLyricStyles() }
+            if settings.sceneEverySong && !first { nextScene() }
         }
         let palette = currentPalette()
         engine.glowColors = (LyricPalette.rgb(palette.current), LyricPalette.rgb(palette.history))
@@ -161,7 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             engine.lyricsVisible = false
             return
         }
-        let frame = lyrics.frame(offset: settings.lyricOffset, hideWhenPaused: settings.hideWhenPaused)
+        let frame = lyrics.frame(offset: totalOffset(), hideWhenPaused: settings.hideWhenPaused)
         let floating = settings.lyricsLayer == .floating
         var visible = false
         for w in windows where floating || !w.wallpaperView.isPaused {
@@ -290,7 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func setUpStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "cube.transparent", accessibilityDescription: "VoxelPulse")
+        refreshStatusIcon()
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
@@ -299,15 +316,76 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
-        let title = NSMenuItem(title: "VoxelPulse", action: nil, keyEquivalent: "")
-        title.isEnabled = false
-        menu.addItem(title)
-        let status = NSMenuItem(title: audioStatus, action: nil, keyEquivalent: "")
-        status.isEnabled = false
-        menu.addItem(status)
+        // What's playing
+        let np = nowPlaying.current
+        let head = NSMenuItem(title: np.map { "♪ \($0.title) — \($0.artist)" } ?? "VoxelPulse", action: nil, keyEquivalent: "")
+        head.isEnabled = false
+        menu.addItem(head)
+        if let e = nowPlaying.lastError {
+            let warn = NSMenuItem(title: "⚠︎ \(e)", action: nil, keyEquivalent: "")
+            warn.isEnabled = false
+            menu.addItem(warn)
+        }
+        menu.addItem(.separator())
+
+        // Lyrics essentials
+        let show = item("Show Lyrics", #selector(toggleLyrics), key: "l")
+        show.state = settings.lyricsEnabled ? .on : .off
+        menu.addItem(show)
+        menu.addItem(item("Tap to Sync  (⌃⌥T as a line starts)", #selector(tapSync), key: "t"))
+        menu.addItem(.separator())
+
+        // Background
+        let bg = NSMenuItem(title: "Background: \(Scenes.all[settings.scene].name)", action: nil, keyEquivalent: "")
+        let bgMenu = NSMenu()
+        for (i, scene) in Scenes.all.enumerated() {
+            if i > 0 && scene.shader < 6 && Scenes.all[i - 1].shader >= 6 { bgMenu.addItem(.separator()) }
+            let it = NSMenuItem(title: scene.name, action: #selector(pickScene(_:)), keyEquivalent: i < 9 ? "\(i + 1)" : "")
+            it.tag = i
+            it.target = self
+            it.state = settings.scene == i ? .on : .off
+            bgMenu.addItem(it)
+        }
+        bg.submenu = bgMenu
+        menu.addItem(bg)
+        menu.addItem(item("Next Background", #selector(nextScene), key: "n"))
+
+        // Screens
+        let screens = NSMenuItem(title: "Screens", action: nil, keyEquivalent: "")
+        let scMenu = NSMenu()
+        for (i, p) in DualPreset.allCases.enumerated() {
+            let it = NSMenuItem(title: p.title, action: #selector(pickPreset(_:)), keyEquivalent: "")
+            it.tag = i
+            it.target = self
+            it.state = settings.dualPreset == p ? .on : .off
+            it.toolTip = p.detail
+            it.isEnabled = windows.count > 1 || p == .single
+            scMenu.addItem(it)
+        }
+        screens.submenu = scMenu
+        menu.addItem(screens)
         menu.addItem(.separator())
 
         menu.addItem(item("Settings…", #selector(openSettings), key: ","))
+        menu.addItem(item(settings.paused ? "Resume Wallpaper" : "Pause Wallpaper", #selector(togglePause), key: "p"))
+        if let r = Updater.shared.available {
+            menu.addItem(item("Install Update \(r.version)…", #selector(installUpdate)))
+        }
+        let more = NSMenuItem(title: "More", action: nil, keyEquivalent: "")
+        let moreMenu = NSMenu()
+        fillMoreMenu(moreMenu)
+        more.submenu = moreMenu
+        menu.addItem(more)
+        menu.addItem(.separator())
+        menu.addItem(item("Quit VoxelPulse", #selector(quit), key: "q"))
+    }
+
+    /// Everything else, for people who like menus.
+    private func fillMoreMenu(_ menu: NSMenu) {
+
+        let status = NSMenuItem(title: audioStatus, action: nil, keyEquivalent: "")
+        status.isEnabled = false
+        menu.addItem(status)
         menu.addItem(.separator())
 
         menu.addItem(lyricsMenu())
@@ -317,13 +395,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // Scenes
         for (i, scene) in Scenes.all.enumerated() {
-            let item = NSMenuItem(title: scene.name, action: #selector(pickScene(_:)), keyEquivalent: i < 9 ? "\(i + 1)" : "")
+            let item = NSMenuItem(title: scene.name, action: #selector(pickScene(_:)), keyEquivalent: "")
             item.tag = i
             item.state = settings.scene == i ? .on : .off
             item.target = self
             menu.addItem(item)
         }
-        menu.addItem(item("Next Scene", #selector(nextScene), key: "n"))
+        menu.addItem(item("Next Scene", #selector(nextScene)))
         let cycle = submenu("Auto-Cycle Scenes", options: [("Off", 0), ("Every minute", 1), ("Every 5 minutes", 5), ("Every 15 minutes", 15)],
                             selected: settings.autoCycle ? settings.cycleMinutes : 0, action: #selector(pickCycle(_:)))
         menu.addItem(cycle)
@@ -354,9 +432,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let battery = item("Pause on Battery / Low Power", #selector(toggleBatteryPause))
         battery.state = settings.pauseOnBattery ? .on : .off
         menu.addItem(battery)
-        let pause = item(settings.paused ? "Resume" : "Pause", #selector(togglePause), key: "p")
-        menu.addItem(pause)
-        menu.addItem(.separator())
+                menu.addItem(.separator())
 
         menu.addItem(updatesMenu())
         menu.addItem(.separator())
@@ -364,7 +440,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let login = item("Open at Login", #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
-        menu.addItem(item("Quit VoxelPulse", #selector(quit), key: "q"))
     }
 
     private func lyricsMenu() -> NSMenuItem {
@@ -375,7 +450,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sub.addItem(status)
         sub.addItem(.separator())
 
-        let show = item("Show Lyrics", #selector(toggleLyrics), key: "l")
+        let show = item("Show Lyrics", #selector(toggleLyrics))
         show.state = settings.lyricsEnabled ? .on : .off
         sub.addItem(show)
         sub.addItem(.separator())
@@ -617,6 +692,84 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func togglePause() {
         settings.paused.toggle()
         updatePauseState()
+        refreshStatusIcon()
+    }
+
+    /// The menu-bar icon shows when the wallpaper is paused.
+    private func refreshStatusIcon() {
+        let name = settings.paused ? "pause.circle" : "cube.transparent"
+        statusItem?.button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "VoxelPulse")
+    }
+
+    // MARK: Sync
+
+    /// Lyric timing in use: your nudges, this song's Tap-to-Sync, minus the speaker delay.
+    private func totalOffset() -> Double {
+        baseOffset() + (lyrics.track.map { settings.songOffset($0.id) } ?? 0)
+    }
+
+    private func baseOffset() -> Double {
+        settings.lyricOffset - (settings.autoLatency ? outputLatency : 0)
+    }
+
+    @objc private func tapSync() {
+        guard let track = lyrics.track else {
+            settingsWindow.model.syncFeedback = "Play a song in Apple Music first."
+            return
+        }
+        guard let value = lyrics.tapSyncOffset(base: baseOffset(), current: totalOffset()) else {
+            settingsWindow.model.syncFeedback = "No line starts near here. Tap right as a line begins."
+            return
+        }
+        let change = value - settings.songOffset(track.id)
+        settings.setSongOffset(value, for: track.id)
+        let feedback: String
+        if abs(change) < 0.05 {
+            feedback = "✓ Already in sync."
+        } else {
+            feedback = String(format: "✓ Synced: lyrics moved %.1f s %@.", abs(change), change > 0 ? "earlier" : "later")
+        }
+        settingsWindow.model.syncFeedback = feedback
+        refreshSettingsStatus(force: true)
+    }
+
+    private func resetSongSync() {
+        if let id = lyrics.track?.id { settings.setSongOffset(0, for: id) }
+        settingsWindow.model.syncFeedback = "Timing reset."
+        refreshSettingsStatus(force: true)
+    }
+
+    // MARK: Screen presets
+
+    @objc private func pickPreset(_ sender: NSMenuItem) {
+        guard DualPreset.allCases.indices.contains(sender.tag) else { return }
+        applyPreset(DualPreset.allCases[sender.tag])
+    }
+
+    private func applyPreset(_ p: DualPreset) {
+        settings.dualPreset = p
+        if !settings.lyricsEnabled { settings.lyricsEnabled = true }
+        let main = windows.first(where: { $0.isMainDisplay })
+        for w in windows {
+            let isMain = w === main
+            let style: LyricStyle
+            switch p {
+            case .single: style = isMain ? .spotlight : .off
+            case .duo: style = isMain ? .spotlight : .line
+            case .visualsAndLyrics: style = isMain ? .off : .karaoke
+            case .panorama: style = isMain ? .spotlight : .line
+            case .mirror: style = settings.lyricStyle(forDisplay: main?.displayName ?? "", isMain: true)
+            }
+            settings.setLyricStyle(style, forDisplay: w.displayName)
+        }
+        switch p {
+        case .panorama: settings.displayMode = .span
+        default: settings.displayMode = .same
+        }
+        applyDisplaySetup()
+        updatePauseState()
+        settingsWindow.model.dualPreset = p
+        settingsWindow.model.setDisplays(windows.map { DisplayInfo(id: $0.displayName, isMain: $0.isMainDisplay) })
     }
 
     @objc private func toggleLogin() {
@@ -669,6 +822,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case .importLyrics: self.importLyrics()
             case .refetchLyrics: self.lyrics.refetch()
             case .checkUpdates: Task { await Updater.shared.check(userInitiated: true) }
+            case .tapSync: self.tapSync()
+            case .resetSongSync: self.resetSongSync()
+            case .preset(let p): self.applyPreset(p)
             case .openPrivacy(let pane):
                 if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
                     NSWorkspace.shared.open(url)
@@ -696,6 +852,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         else { music = "Allowed once Music is playing" }
         if m.musicAccess != music { m.musicAccess = music }
         if m.updateStatus != Updater.shared.status { m.updateStatus = Updater.shared.status }
+        var info: [String] = []
+        if let id = lyrics.track?.id {
+            let so = settings.songOffset(id)
+            if abs(so) >= 0.05 { info.append(String(format: "This song: %.1f s %@", abs(so), so > 0 ? "earlier" : "later")) }
+        }
+        if abs(settings.lyricOffset) >= 0.05 {
+            info.append(String(format: "All songs: %.1f s %@", abs(settings.lyricOffset), settings.lyricOffset > 0 ? "earlier" : "later"))
+        }
+        if settings.autoLatency && outputLatency >= 0.03 {
+            info.append(String(format: "Speaker delay: %.2f s (corrected)", outputLatency))
+        }
+        let infoText = info.isEmpty ? "No timing changes." : info.joined(separator: " · ")
+        if m.syncInfo != infoText { m.syncInfo = infoText }
+        let trackID = nowPlaying.current?.id
+        if m.artworkTrack != trackID {
+            m.artworkTrack = trackID
+            m.artwork = nowPlaying.current?.artwork.flatMap { NSImage(data: $0) }
+            m.syncFeedback = ""
+        }
+        if m.musicProblem != nowPlaying.lastError { m.musicProblem = nowPlaying.lastError }
         m.reload()
     }
 
@@ -716,6 +892,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .init(keyCode: HotKeys.Key.leftBracket, label: "Lyrics later") { [weak self] in self?.lyricsLater() },
             .init(keyCode: HotKeys.Key.p, label: "Pause") { [weak self] in self?.togglePause() },
             .init(keyCode: HotKeys.Key.comma, label: "Settings") { [weak self] in self?.openSettings() },
+            .init(keyCode: HotKeys.Key.t, label: "Tap to Sync") { [weak self] in self?.tapSync() },
         ])
     }
 
