@@ -12,8 +12,11 @@ UPDATE_PUBLIC_KEY=""
 # shellcheck disable=SC1091
 [ -f release.config ] && source release.config
 
-swift build -c release
-BIN="$(swift build -c release --show-bin-path)/VoxelPulse"
+# Universal (Apple Silicon + Intel) when UNIVERSAL=1, as the release build does.
+ARCHS=()
+if [ "${UNIVERSAL:-0}" = 1 ]; then ARCHS=(--arch arm64 --arch x86_64); fi
+swift build -c release ${ARCHS[@]+"${ARCHS[@]}"}
+BIN="$(swift build -c release ${ARCHS[@]+"${ARCHS[@]}"} --show-bin-path)/VoxelPulse"
 
 APP="build/VoxelPulse.app"
 rm -rf "$APP" build/VoxelPulse.zip

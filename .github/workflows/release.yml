@@ -36,7 +36,9 @@ jobs:
           fi
 
       - name: Build
-        run: BUILD_NUMBER="${{ github.run_number }}" ./build.sh
+        run: UNIVERSAL=1 BUILD_NUMBER="${{ github.run_number }}" ./build.sh
+      - name: Check it runs on both Mac types
+        run: lipo -info build/VoxelPulse.app/Contents/MacOS/VoxelPulse
 
       - name: Sign the update (if the key secret is set)
         env:
