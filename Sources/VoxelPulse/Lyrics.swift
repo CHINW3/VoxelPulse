@@ -163,6 +163,9 @@ enum LyricsService {
         let primaryArtist = artist.components(separatedBy: CharacterSet(charactersIn: ",&")).first?
             .trimmingCharacters(in: .whitespaces) ?? artist
         if let r = await search(title: clean, artist: primaryArtist, duration: duration) { return r }
+        if let r = await get(title: clean, artist: primaryArtist, album: album, duration: duration), r.synced != nil { return r }
+        // Last try: a free-text search ("artist title"), which forgives spelling differences.
+        if let r = await search(query: "\(primaryArtist) \(clean)", duration: duration) { return r }
         return await get(title: clean, artist: primaryArtist, album: album, duration: duration)
     }
 
@@ -188,9 +191,13 @@ enum LyricsService {
         return Result(synced: nonEmpty(obj["syncedLyrics"]), plain: nonEmpty(obj["plainLyrics"]))
     }
 
-    private static func search(title: String, artist: String, duration: Double) async -> Result? {
+    private static func search(title: String? = nil, artist: String? = nil, query: String? = nil, duration: Double) async -> Result? {
         var c = URLComponents(string: "https://lrclib.net/api/search")!
-        c.queryItems = [URLQueryItem(name: "track_name", value: title), URLQueryItem(name: "artist_name", value: artist)]
+        if let query {
+            c.queryItems = [URLQueryItem(name: "q", value: query)]
+        } else {
+            c.queryItems = [URLQueryItem(name: "track_name", value: title ?? ""), URLQueryItem(name: "artist_name", value: artist ?? "")]
+        }
         guard let url = c.url, let reply = await load(url),
               (reply.1 as? HTTPURLResponse)?.statusCode == 200,
               let arr = try? JSONSerialization.jsonObject(with: reply.0) as? [[String: Any]] else { return nil }
@@ -216,9 +223,30 @@ enum LyricsService {
 
 /// Tracks the song, loads its lyrics and answers "which word is being sung now?".
 /// Lives on the main thread, like the timer and menu that use it.
+/// How trustworthy the timing of the current song's lyrics is.
+enum LyricsTiming {
+    case none, synced, estimated, imported
+
+    var badge: String {
+        switch self {
+        case .none: return ""
+        case .synced: return "Synced"
+        case .estimated: return "Estimated timing"
+        case .imported: return "Your lyrics"
+        }
+    }
+}
+
 @MainActor
 final class LyricsController {
     private(set) var status = "Waiting for Apple Music…"
+    private var timings: [String: LyricsTiming] = [:]
+
+    /// Timing quality of the song that's playing.
+    var timing: LyricsTiming { track.flatMap { timings[$0.id] } ?? .none }
+
+    /// The current song's lyrics as plain text, one line per line.
+    var plainText: String { lines.map(\.text).joined(separator: "\n") }
     private(set) var track: NowPlaying?
     private var lines: [LyricLine] = []
     private var cache: [String: [LyricLine]] = [:]
@@ -316,6 +344,7 @@ final class LyricsController {
         var parsed = LyricsParser.parseLRC(text, duration: np.duration)
         if parsed.isEmpty { parsed = LyricsParser.approximate(text, duration: np.duration) }
         cache[np.id] = parsed
+        timings[np.id] = .imported
         lines = parsed
         status = "♪ \(np.title) — your imported lyrics"
     }
@@ -327,6 +356,7 @@ final class LyricsController {
             let parsed = LyricsParser.parseLRC(text, duration: np.duration)
             if !parsed.isEmpty {
                 cache[np.id] = parsed
+                timings[np.id] = .synced
                 lines = parsed
                 describe(np)
                 return
@@ -338,6 +368,7 @@ final class LyricsController {
             if parsed.isEmpty { parsed = LyricsParser.approximate(text, duration: np.duration) }
             if !parsed.isEmpty {
                 cache[np.id] = parsed
+                timings[np.id] = .imported
                 lines = parsed
                 status = "♪ \(np.title) — your imported lyrics"
                 return
@@ -351,6 +382,7 @@ final class LyricsController {
             if let synced = result?.synced { Self.saveToDisk(synced, for: np) }
             guard let self else { return }
             self.cache[np.id] = parsed
+            self.timings[np.id] = parsed.isEmpty ? LyricsTiming.none : (result?.synced != nil ? .synced : .estimated)
             if self.loadingID == np.id { self.loadingID = nil }
             if self.track?.id == np.id {
                 self.lines = parsed
@@ -387,8 +419,11 @@ final class LyricsController {
         return line.start - raw - base
     }
 
-    func frame(offset: Double, hideWhenPaused: Bool = true, now: CFTimeInterval = CACurrentMediaTime()) -> LyricFrame {
+    func frame(offset: Double, hideWhenPaused: Bool = true, syncedOnly: Bool = false,
+               now: CFTimeInterval = CACurrentMediaTime()) -> LyricFrame {
         guard let track else { return LyricFrame() }
+        // "Only synced lyrics": skip songs whose timing would only be guessed.
+        if syncedOnly && timings[track.id] == .estimated { return LyricFrame(trackID: track.id) }
         // Paused for a few seconds: let the lyrics fade away until playback resumes.
         if hideWhenPaused, let p = pausedAt, now - p > 3 {
             return LyricFrame(trackID: track.id)

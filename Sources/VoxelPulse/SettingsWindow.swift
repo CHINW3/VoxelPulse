@@ -13,7 +13,8 @@ struct DisplayInfo: Identifiable, Equatable {
 @MainActor
 final class SettingsModel: ObservableObject {
     enum Change { case scene, audio, display, render, cycle, hotkeys, pause, sensitivity, other }
-    enum Action { case importLyrics, refetchLyrics, checkUpdates, openPrivacy(String), tapSync, resetSongSync, preset(DualPreset) }
+    enum Action { case importLyrics, refetchLyrics, checkUpdates, openPrivacy(String), tapSync, resetSongSync, preset(DualPreset),
+                      media(NowPlayingMonitor.Command), openMusic, resetAll }
 
     var onChange: ((Change) -> Void)?
     var onAction: ((Action) -> Void)?
@@ -54,6 +55,17 @@ final class SettingsModel: ObservableObject {
     /// Set when Apple Music can't be read (usually the Automation permission).
     @Published var musicProblem: String?
     @Published var sceneEverySong: Bool { didSet { s.sceneEverySong = sceneEverySong } }
+    @Published var backgroundBrightness: Double { didSet { s.backgroundBrightness = backgroundBrightness } }
+    @Published var animationSpeed: Double { didSet { s.animationSpeed = animationSpeed } }
+    @Published var lyricsOpacity: Double { didSet { s.lyricsOpacity = lyricsOpacity } }
+    @Published var sceneOnDrop: Bool { didSet { s.sceneOnDrop = sceneOnDrop } }
+    @Published var syncedOnly: Bool { didSet { s.syncedOnly = syncedOnly } }
+    @Published var glowFollowsMusic: Bool { didSet { s.glowFollowsMusic = glowFollowsMusic } }
+    // Playback, refreshed by the app.
+    @Published var progress: Double = 0
+    @Published var elapsedText = ""
+    @Published var isPlaying = false
+    @Published var timingBadge = ""
 
     // Sound
     @Published var audioSource: AudioSource { didSet { s.audioSource = audioSource; onChange?(.audio) } }
@@ -114,6 +126,12 @@ final class SettingsModel: ObservableObject {
         hideWhenPaused = s.hideWhenPaused
         autoLatency = s.autoLatency
         sceneEverySong = s.sceneEverySong
+        backgroundBrightness = s.backgroundBrightness
+        animationSpeed = s.animationSpeed
+        lyricsOpacity = s.lyricsOpacity
+        sceneOnDrop = s.sceneOnDrop
+        syncedOnly = s.syncedOnly
+        glowFollowsMusic = s.glowFollowsMusic
         dualPreset = s.dualPreset
         audioSource = s.audioSource
         sensitivity = Double(s.sensitivity)
@@ -203,6 +221,9 @@ private func sceneIcon(_ shader: Int) -> String {
     case 9: return "drop.fill"
     case 10: return "circle.hexagongrid.fill"
     case 11: return "moon.stars.fill"
+    case 12: return "waveform.path"
+    case 13: return "cloud.fill"
+    case 14: return "opticaldisc.fill"
     default: return "cube.fill"
     }
 }
@@ -241,7 +262,14 @@ struct SimpleSettingsView: View {
                             .buttonStyle(.plain)
                         }
                     }
+                    LabeledContent("Brightness") {
+                        Slider(value: $model.backgroundBrightness, in: 0.3...1.5) { Text("Brightness") }.labelsHidden()
+                    }
+                    LabeledContent("Speed") {
+                        Slider(value: $model.animationSpeed, in: 0.25...2.5) { Text("Speed") }.labelsHidden()
+                    }
                     Toggle("New background for every song", isOn: $model.sceneEverySong)
+                    Toggle("New background when the beat drops", isOn: $model.sceneOnDrop)
                 }
 
                 card("Lyrics", "quote.bubble") {
@@ -370,16 +398,35 @@ struct SimpleSettingsView: View {
             }
             .frame(width: 64, height: 64)
             .clipShape(RoundedRectangle(cornerRadius: 10))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(model.nowPlaying.isEmpty ? "Nothing playing" : model.nowPlaying)
-                    .font(.headline).lineLimit(2)
-                Text(model.nowPlaying.isEmpty ? "Start a song in Apple Music." : model.lyricsStatus)
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            }
-            Spacer()
-            if !model.nowPlaying.isEmpty {
-                Button { model.onAction?(.refetchLyrics) } label: { Image(systemName: "arrow.clockwise") }
-                    .help("Wrong lyrics? Search again")
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    Text(model.nowPlaying.isEmpty ? "Nothing playing" : model.nowPlaying)
+                        .font(.headline).lineLimit(1)
+                    if !model.timingBadge.isEmpty {
+                        Text(model.timingBadge)
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Capsule().fill(model.timingBadge == "Estimated timing"
+                                                       ? Color.orange.opacity(0.25) : Color.green.opacity(0.25)))
+                    }
+                }
+                if model.nowPlaying.isEmpty {
+                    Button("Open Apple Music") { model.onAction?(.openMusic) }
+                } else {
+                    ProgressView(value: model.progress).progressViewStyle(.linear)
+                    HStack {
+                        Text(model.elapsedText).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                        Spacer()
+                        Button { model.onAction?(.media(.previous)) } label: { Image(systemName: "backward.fill") }
+                        Button { model.onAction?(.media(.playPause)) } label: {
+                            Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                        }
+                        Button { model.onAction?(.media(.next)) } label: { Image(systemName: "forward.fill") }
+                        Button { model.onAction?(.refetchLyrics) } label: { Image(systemName: "arrow.clockwise") }
+                            .help("Wrong lyrics? Search again")
+                    }
+                    .buttonStyle(.borderless)
+                }
             }
         }
         .padding(14)
@@ -500,6 +547,10 @@ private struct LyricsTab: View {
                 }
                 Toggle("Show the next line underneath", isOn: $model.upNext)
                 Toggle("Hide lyrics while the music is paused", isOn: $model.hideWhenPaused)
+                Toggle("Only show lyrics with real timing (skip estimated)", isOn: $model.syncedOnly)
+                LabeledContent("Opacity") {
+                    Slider(value: $model.lyricsOpacity, in: 0.25...1) { Text("Opacity") }.labelsHidden()
+                }
             }
             Section("Timing") {
                 LabeledContent("Sync") {
@@ -564,6 +615,7 @@ private struct GlowTab: View {
                     Slider(value: $model.glowSpeed, in: 0.2...6) { Text("Speed") }.labelsHidden()
                 }
                 Toggle("Sparkles", isOn: $model.glowParticles)
+                Toggle("Rest the glow when no music is playing", isOn: $model.glowFollowsMusic)
                 Text("The glow uses the lyric colours. Pick Album Artwork under Lyrics › Colours to match every song.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -618,6 +670,9 @@ private struct GeneralTab: View {
                     shortcut("⌃⌥ [  /  ⌃⌥ ]", "Lyrics later / earlier")
                     shortcut("⌃⌥ P", "Pause or resume the wallpaper")
                     shortcut("⌃⌥ ,", "Open these settings")
+                    shortcut("⌃⌥ T", "Tap to Sync")
+                    shortcut("⌃⌥ Space", "Play / pause the music")
+                    shortcut("⌃⌥ N  /  ⌃⌥ B", "Next / previous song")
                 }
                 .font(.callout)
                 .opacity(model.hotkeys ? 1 : 0.4)
@@ -633,6 +688,9 @@ private struct GeneralTab: View {
                 }
                 Toggle("Check for updates automatically", isOn: $model.autoUpdate)
                 Button("Check Now") { model.onAction?(.checkUpdates) }
+            }
+            Section("Start over") {
+                Button("Reset All Settings…", role: .destructive) { model.onAction?(.resetAll) }
             }
         }
         .formStyle(.grouped)
@@ -661,6 +719,7 @@ private struct GeneralTab: View {
 final class SettingsWindowController {
     let model = SettingsModel()
     private var window: NSWindow?
+    private var closeObserver: NSObjectProtocol?
 
     var isVisible: Bool { window?.isVisible ?? false }
 
@@ -675,6 +734,14 @@ final class SettingsWindowController {
             window = w
         }
         model.reload()
+        // Show a Dock icon while Settings is open, so ⌘-Tab can find it.
+        NSApp.setActivationPolicy(.regular)
+        if closeObserver == nil, let w = window {
+            closeObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
+                MainActor.assumeIsolated { NSApp.setActivationPolicy(.accessory) }
+            }
+        }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }

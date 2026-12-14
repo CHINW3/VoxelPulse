@@ -30,6 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var savingEnergy = false
     private var statusTick = 0
     private var outputLatency = 0.0
+    private var lastDropCount = 0
+    private var appliedLyricsOpacity: Double = -1
 
     // MARK: Lifecycle
 
@@ -172,13 +174,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if settings.shuffleStyles && settings.lyricsEnabled { shuffleLyricStyles() }
             if settings.sceneEverySong && !first { nextScene() }
         }
+        // New background on the drop.
+        if engine.dropCount != lastDropCount {
+            lastDropCount = engine.dropCount
+            if settings.sceneOnDrop { nextScene() }
+        }
+        engine.setArtwork(nowPlaying.current?.artwork, track: nowPlaying.current?.id)
+        if appliedLyricsOpacity != settings.lyricsOpacity {
+            appliedLyricsOpacity = settings.lyricsOpacity
+            windows.forEach { $0.lyricsWindow.alphaValue = CGFloat(settings.lyricsOpacity) }
+        }
         let palette = currentPalette()
         engine.glowColors = (LyricPalette.rgb(palette.current), LyricPalette.rgb(palette.history))
         guard settings.lyricsEnabled else {
             engine.lyricsVisible = false
             return
         }
-        let frame = lyrics.frame(offset: totalOffset(), hideWhenPaused: settings.hideWhenPaused)
+        let frame = lyrics.frame(offset: totalOffset(), hideWhenPaused: settings.hideWhenPaused, syncedOnly: settings.syncedOnly)
         let floating = settings.lyricsLayer == .floating
         var visible = false
         for w in windows where floating || !w.wallpaperView.isPaused {
@@ -326,6 +338,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             warn.isEnabled = false
             menu.addItem(warn)
         }
+        if np != nil {
+            menu.addItem(item(np?.isPlaying == true ? "Pause Music" : "Play Music", #selector(musicPlayPause)))
+            menu.addItem(item("Next Song", #selector(musicNext)))
+            menu.addItem(item("Previous Song", #selector(musicPrevious)))
+        } else {
+            menu.addItem(item("Open Apple Music", #selector(openMusic)))
+        }
         menu.addItem(.separator())
 
         // Lyrics essentials
@@ -370,6 +389,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item(settings.paused ? "Resume Wallpaper" : "Pause Wallpaper", #selector(togglePause), key: "p"))
         if let r = Updater.shared.available {
             menu.addItem(item("Install Update \(r.version)…", #selector(installUpdate)))
+        }
+        if !lyrics.plainText.isEmpty {
+            menu.addItem(item("Copy Lyrics", #selector(copyLyrics)))
         }
         let more = NSMenuItem(title: "More", action: nil, keyEquivalent: "")
         let moreMenu = NSMenu()
@@ -641,8 +663,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc private func lyricsEarlier() { settings.lyricOffset = min(2, settings.lyricOffset + 0.1) }
-    @objc private func lyricsLater() { settings.lyricOffset = max(-2, settings.lyricOffset - 0.1) }
+    @objc private func lyricsEarlier() {
+        settings.lyricOffset = min(2, settings.lyricOffset + 0.1)
+        showTimingHUD()
+    }
+    @objc private func lyricsLater() {
+        settings.lyricOffset = max(-2, settings.lyricOffset - 0.1)
+        showTimingHUD()
+    }
+
+    private func showTimingHUD() {
+        let o = settings.lyricOffset
+        let text = abs(o) < 0.05 ? "Lyrics timing: normal"
+            : String(format: "Lyrics %.1f s %@", abs(o), o > 0 ? "earlier" : "later")
+        HUD.shared.show(text, symbol: "metronome")
+    }
+
+    // MARK: Music controls
+
+    @objc private func musicPlayPause() { nowPlaying.send(.playPause) }
+    @objc private func musicNext() { nowPlaying.send(.next) }
+    @objc private func musicPrevious() { nowPlaying.send(.previous) }
+    @objc private func openMusic() { nowPlaying.openMusic() }
+
+    @objc private func copyLyrics() {
+        let text = lyrics.plainText
+        guard !text.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        HUD.shared.show("Lyrics copied", symbol: "doc.on.doc")
+    }
+
+    /// Clears every setting and restarts VoxelPulse.
+    private func resetAllSettings() {
+        let a = NSAlert()
+        a.messageText = "Reset all settings?"
+        a.informativeText = "VoxelPulse restarts with its original settings. Your imported lyrics are kept."
+        a.addButton(withTitle: "Reset")
+        a.addButton(withTitle: "Cancel")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        settings.resetAll()
+        let path = Bundle.main.bundlePath
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "sleep 1; /usr/bin/open \"$0\"", path]
+        try? p.run()
+        NSApp.terminate(nil)
+    }
     @objc private func lyricsResetTiming() { settings.lyricOffset = 0 }
 
     @objc private func pickDisplayMode(_ sender: NSMenuItem) {
@@ -823,6 +890,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case .refetchLyrics: self.lyrics.refetch()
             case .checkUpdates: Task { await Updater.shared.check(userInitiated: true) }
             case .tapSync: self.tapSync()
+            case .media(let c): self.nowPlaying.send(c)
+            case .openMusic: self.nowPlaying.openMusic()
+            case .resetAll: self.resetAllSettings()
             case .resetSongSync: self.resetSongSync()
             case .preset(let p): self.applyPreset(p)
             case .openPrivacy(let pane):
@@ -872,7 +942,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.syncFeedback = ""
         }
         if m.musicProblem != nowPlaying.lastError { m.musicProblem = nowPlaying.lastError }
+        if let np = nowPlaying.current, np.duration > 0 {
+            m.progress = min(1, max(0, np.positionNow() / np.duration))
+            m.elapsedText = Self.clock(np.positionNow()) + " / " + Self.clock(np.duration)
+        } else {
+            m.progress = 0
+            m.elapsedText = ""
+        }
+        if m.isPlaying != (nowPlaying.current?.isPlaying ?? false) { m.isPlaying = nowPlaying.current?.isPlaying ?? false }
+        let badge = lyrics.timing.badge
+        if m.timingBadge != badge { m.timingBadge = badge }
         m.reload()
+    }
+
+    private static func clock(_ t: Double) -> String {
+        let s = max(0, Int(t))
+        return String(format: "%d:%02d", s / 60, s % 60)
     }
 
     // MARK: Keyboard shortcuts
@@ -881,18 +966,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         HotKeys.shared.unregisterAll()
         guard settings.hotkeys else { return }
         HotKeys.shared.register([
-            .init(keyCode: HotKeys.Key.right, label: "Next scene") { [weak self] in self?.nextScene() },
+            .init(keyCode: HotKeys.Key.right, label: "Next scene") { [weak self] in
+                guard let self else { return }
+                self.nextScene()
+                HUD.shared.show(Scenes.all[self.settings.scene].name, symbol: "photo.on.rectangle")
+            },
             .init(keyCode: HotKeys.Key.left, label: "Previous scene") { [weak self] in
                 guard let self else { return }
                 self.setScene((self.settings.scene + Scenes.all.count - 1) % Scenes.all.count)
+                HUD.shared.show(Scenes.all[self.settings.scene].name, symbol: "photo.on.rectangle")
             },
-            .init(keyCode: HotKeys.Key.l, label: "Toggle lyrics") { [weak self] in self?.toggleLyrics() },
+            .init(keyCode: HotKeys.Key.l, label: "Toggle lyrics") { [weak self] in
+                guard let self else { return }
+                self.toggleLyrics()
+                HUD.shared.show(self.settings.lyricsEnabled ? "Lyrics on" : "Lyrics off", symbol: "quote.bubble")
+            },
             .init(keyCode: HotKeys.Key.s, label: "Next lyric style") { [weak self] in self?.cycleLyricStyles() },
             .init(keyCode: HotKeys.Key.rightBracket, label: "Lyrics earlier") { [weak self] in self?.lyricsEarlier() },
             .init(keyCode: HotKeys.Key.leftBracket, label: "Lyrics later") { [weak self] in self?.lyricsLater() },
-            .init(keyCode: HotKeys.Key.p, label: "Pause") { [weak self] in self?.togglePause() },
+            .init(keyCode: HotKeys.Key.p, label: "Pause") { [weak self] in
+                guard let self else { return }
+                self.togglePause()
+                HUD.shared.show(self.settings.paused ? "Wallpaper paused" : "Wallpaper playing",
+                                symbol: self.settings.paused ? "pause.fill" : "play.fill")
+            },
             .init(keyCode: HotKeys.Key.comma, label: "Settings") { [weak self] in self?.openSettings() },
-            .init(keyCode: HotKeys.Key.t, label: "Tap to Sync") { [weak self] in self?.tapSync() },
+            .init(keyCode: HotKeys.Key.t, label: "Tap to Sync") { [weak self] in
+                guard let self else { return }
+                self.tapSync()
+                HUD.shared.show(self.settingsWindow.model.syncFeedback, symbol: "hand.tap.fill")
+            },
+            .init(keyCode: HotKeys.Key.space, label: "Play/Pause music") { [weak self] in self?.musicPlayPause() },
+            .init(keyCode: HotKeys.Key.n, label: "Next song") { [weak self] in self?.musicNext() },
+            .init(keyCode: HotKeys.Key.b, label: "Previous song") { [weak self] in self?.musicPrevious() },
         ])
     }
 
@@ -906,6 +1012,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if !settings.lyricsEnabled { settings.lyricsEnabled = true }
         applyDisplaySetup()
+        if let main = windows.first(where: { $0.isMainDisplay }) {
+            HUD.shared.show(settings.lyricStyle(forDisplay: main.displayName, isMain: true).title, symbol: "textformat")
+        }
     }
 
     @objc private func quit() { NSApp.terminate(nil) }

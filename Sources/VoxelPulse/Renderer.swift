@@ -32,8 +32,14 @@ final class RenderEngine {
     let pipeline: MTLRenderPipelineState
     let analyzer: AudioAnalyzer
 
-    private let start = CACurrentMediaTime()
     private var lastUpdate: CFTimeInterval = 0
+    private var sceneTime: Double = 0
+    private var activity: Float = 0
+    private var bassFast: Float = 0
+    private var bassSlow: Float = 0
+    private var lastDrop: CFTimeInterval = 0
+    /// Goes up by one on every detected drop (the app watches it).
+    private(set) var dropCount = 0
     private var lastBeatCount = 0
     private var shown = AudioFeatures()
     private var beatEnvelope: Float = 0
@@ -50,6 +56,10 @@ final class RenderEngine {
     var glowColors: (SIMD3<Float>, SIMD3<Float>) = (SIMD3(0.8, 0.3, 1.0), SIMD3(0.2, 0.5, 1.0))
     private var dim: Float = 0
     private(set) var spectrum = [Float](repeating: 0, count: AudioAnalyzer.bandCount)
+    /// The song's cover art, for the Album Glow scene.
+    private(set) var artwork: MTLTexture
+    private let placeholderArt: MTLTexture
+    private var artworkTrack: String?
 
     init(analyzer: AudioAnalyzer) throws {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
@@ -59,6 +69,15 @@ final class RenderEngine {
         self.queue = queue
         self.analyzer = analyzer
 
+        let pd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
+        guard let placeholder = device.makeTexture(descriptor: pd) else {
+            throw CaptureError("Couldn't create a Metal texture")
+        }
+        var grey: [UInt8] = [40, 30, 60, 255]
+        placeholder.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &grey, bytesPerRow: 4)
+        placeholderArt = placeholder
+        artwork = placeholder
+
         let library = try device.makeLibrary(source: shaderSource, options: nil)
         let desc = MTLRenderPipelineDescriptor()
         desc.vertexFunction = library.makeFunction(name: "vmain")
@@ -66,6 +85,20 @@ final class RenderEngine {
         desc.colorAttachments[0].pixelFormat = .bgra8Unorm
         pipeline = try device.makeRenderPipelineState(descriptor: desc)
         currentScene = Settings.shared.scene
+    }
+
+    /// Loads the cover art of a new song (once per track).
+    func setArtwork(_ data: Data?, track: String?) {
+        guard track != artworkTrack else { return }
+        artworkTrack = track
+        guard let data, !data.isEmpty else { artwork = placeholderArt; return }
+        let loader = MTKTextureLoader(device: device)
+        let options: [MTKTextureLoader.Option: Any] = [
+            .allocateMipmaps: true,
+            .generateMipmaps: true,
+            .SRGB: false,
+        ]
+        artwork = (try? loader.newTexture(data: data, options: options)) ?? placeholderArt
     }
 
     func switchScene(to index: Int) {
@@ -81,9 +114,10 @@ final class RenderEngine {
         lastUpdate = now
 
         let settings = Settings.shared
-        let elapsed = now - start
-        // Wrap time so Float precision stays good when it runs for days.
-        let time = Float(elapsed.truncatingRemainder(dividingBy: 3600))
+        // Scene clock, running at the chosen animation speed. Wrapped so Float
+        // precision stays good when it runs for days.
+        sceneTime = (sceneTime + Double(dt) * settings.animationSpeed).truncatingRemainder(dividingBy: 3600)
+        let time = Float(sceneTime)
 
         // Audio, or a calm synthetic pulse when nothing is playing.
         var target = analyzer.snapshot()
@@ -97,6 +131,16 @@ final class RenderEngine {
             target.treble = 0.1
             target.level = 0.15
         }
+        // Is real music playing? (Used to rest the edge glow.)
+        activity += ((silent ? 0 : 1) - activity) * min(1, dt * 0.6)
+        // Drops: a big bass surge after a calmer stretch.
+        bassFast += (target.bass - bassFast) * min(1, dt * 4)
+        bassSlow += (target.bass - bassSlow) * min(1, dt * 0.12)
+        if !silent && bassFast > 0.55 && bassFast > bassSlow * 1.9 && now - lastDrop > 25 {
+            lastDrop = now
+            dropCount += 1
+        }
+
         let k = 1 - expf(-dt * 18)
         for i in 0..<AudioAnalyzer.bandCount {
             shown.spectrum[i] += (target.spectrum[i] - shown.spectrum[i]) * k
@@ -143,7 +187,9 @@ final class RenderEngine {
         }
         uniforms.glowA = linear(glowColors.0)
         uniforms.glowB = linear(glowColors.1)
-        uniforms.glowParams = SIMD4(settings.glowBrightness, settings.glowWidth,
+        uniforms.pad = Float(settings.backgroundBrightness)
+        let glowLevel = settings.glowFollowsMusic ? 0.15 + 0.85 * activity : 1
+        uniforms.glowParams = SIMD4(settings.glowBrightness * glowLevel, settings.glowWidth,
                                     settings.glowSpeed, settings.glowParticles ? 1 : 0)
         spectrum = shown.spectrum
     }
@@ -217,6 +263,7 @@ final class WallpaperView: MTKView, MTKViewDelegate {
         enc.setRenderPipelineState(engine.pipeline)
         enc.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
         enc.setFragmentBytes(&spec, length: MemoryLayout<Float>.stride * spec.count, index: 1)
+        enc.setFragmentTexture(engine.artwork, index: 0)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         enc.endEncoding()
         cmd.present(drawable)

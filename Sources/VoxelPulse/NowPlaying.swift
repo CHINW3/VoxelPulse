@@ -111,6 +111,31 @@ final class NowPlayingMonitor: NSObject {
         poll()
     }
 
+    enum Command: String {
+        case playPause = "playpause"
+        case next = "next track"
+        case previous = "previous track"
+    }
+
+    /// Play/pause, next or previous in whichever player is in use.
+    func send(_ command: Command) {
+        let spotify = current?.source == "Spotify"
+        let app = spotify ? Self.spotifyID : Self.musicID
+        let source = "tell application id \"\(app)\" to \(command.rawValue)"
+        queue.async { [weak self] in
+            var err: NSDictionary?
+            NSAppleScript(source: source)?.executeAndReturnError(&err)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self?.poll() }
+        }
+    }
+
+    /// Opens Apple Music.
+    func openMusic() {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.musicID) {
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        }
+    }
+
     func stop() {
         timer?.invalidate()
         timer = nil

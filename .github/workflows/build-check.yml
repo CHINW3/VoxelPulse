@@ -1,0 +1,41 @@
+# Compiles every push on a Mac and reports compiler errors as annotations.
+name: Build check
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile
+        run: |
+          set -o pipefail
+          swift build -c release 2>&1 | tee build.log || {
+            grep -E "error:" build.log | sort -u | head -40 | while IFS= read -r line; do
+              file=$(echo "$line" | cut -d: -f1 | sed "s|$PWD/||")
+              ln=$(echo "$line" | cut -d: -f2)
+              msg=$(echo "$line" | cut -d: -f4- | sed 's/^ *error: *//')
+              echo "::error file=$file,line=$ln::$msg"
+            done
+            exit 1
+          }
+      - name: Compile the Metal shaders
+        run: |
+          python3 - <<'PY'
+          src = open("Sources/VoxelPulse/Shaders.swift").read()
+          body = src.split('#"""', 1)[1].rsplit('"""#', 1)[0]
+          open("shaders.metal", "w").write(body)
+          PY
+          if xcrun -sdk macosx -f metal >/dev/null 2>&1; then
+            xcrun -sdk macosx metal -c shaders.metal -o shaders.air 2>&1 | tee metal.log || true
+            if grep -q "error:" metal.log; then
+              grep "error:" metal.log | head -20 | while IFS= read -r line; do echo "::error title=Metal::$line"; done
+              exit 1
+            fi
+          else
+            echo "::warning::Metal compiler not installed on this runner; shaders not checked."
+          fi

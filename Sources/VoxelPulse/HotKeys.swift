@@ -75,5 +75,8 @@ extension HotKeys {
         static let rightBracket = UInt32(kVK_ANSI_RightBracket)
         static let comma = UInt32(kVK_ANSI_Comma)
         static let t = UInt32(kVK_ANSI_T)
+        static let space = UInt32(kVK_Space)
+        static let n = UInt32(kVK_ANSI_N)
+        static let b = UInt32(kVK_ANSI_B)
     }
 }

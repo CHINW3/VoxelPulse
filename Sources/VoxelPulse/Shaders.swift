@@ -493,7 +493,8 @@ static float3 liquid(float2 uv, constant Uniforms& u, constant float* sp) {
                + u.glowB.rgb * pow(max(0.0, dot(rf, normalize(float3(0.7, -0.3, 0.6)))), 4.0)
                + float3(1.0) * pow(max(0.0, rf.y), 20.0) * 0.7;
     float fres = pow(1.0 - max(0.0, dot(n, -rd)), 3.0);
-    float3 col = 0.01 + env * (0.55 + 0.9 * fres);
+    float3 body = mix(u.glowB.rgb, u.glowA.rgb, 0.5 + 0.5 * n.y) * 0.07;   // coloured glass
+    float3 col = body + env * (0.55 + 0.9 * fres) + u.glowA.rgb * fres * 0.08;
     return col * (1.0 + 0.3 * u.beat * u.intensity);
 }
 
@@ -535,9 +536,52 @@ static float3 aurora(float2 uv, constant Uniforms& u, constant float* sp) {
     return col;
 }
 
+// 12 · Waves — glowing lines, each one riding a band of the spectrum.
+static float3 waves(float2 uv, constant Uniforms& u, constant float* sp) {
+    float3 col = float3(0.002, 0.002, 0.005);
+    for (int i = 0; i < 7; i++) {
+        float fi = float(i);
+        float amp = 0.05 + 0.18 * spec(sp, 3 + i * 4) * u.intensity;
+        float y = sin(uv.x * (2.0 + fi * 0.35) + u.time * (0.6 + fi * 0.13) + fi * 1.1) * amp
+                + sin(uv.x * 5.3 - u.time * 0.9 + fi) * amp * 0.35
+                + (fi - 3.0) * 0.06;
+        float d = abs(uv.y - y);
+        float3 tint = mix(u.glowA.rgb, u.glowB.rgb, fi / 6.0);
+        col += tint * (0.004 / (d + 0.003)) * 0.16 * (0.6 + 0.6 * u.level);
+    }
+    return col;
+}
+
+// 13 · Nebula — slow coloured gas clouds in deep space.
+static float3 nebula(float2 uv, constant Uniforms& u, constant float* sp) {
+    float t = u.time * 0.015;
+    float2 p = uv * 1.3 + float2(t, t * 0.4);
+    float n = fbm2(p * 1.5 + fbm2(p * 2.0 - t) * 1.2);
+    float n2 = fbm2(p * 3.0 + 7.0);
+    float3 col = mix(u.glowB.rgb, u.glowA.rgb, n2) * pow(n, 2.4) * (0.6 + 0.6 * u.bass * u.intensity);
+    float star = hash21(floor(uv * 400.0));
+    col += step(0.996, star) * 0.05 * (0.5 + 0.5 * sin(u.time * 3.0 + star * 80.0));
+    return col;
+}
+
+// 14 · Album Glow — the song's cover art, huge, blurred and slowly turning.
+static float3 albumGlow(float2 uv, constant Uniforms& u, texture2d<float> art) {
+    constexpr sampler sm(filter::linear, mip_filter::linear, address::mirrored_repeat);
+    float a = u.time * 0.02;
+    float2 p = float2(cos(a) * uv.x - sin(a) * uv.y, sin(a) * uv.x + cos(a) * uv.y);
+    float zoom = 0.55 - 0.04 * u.bass * u.intensity;
+    float3 soft = art.sample(sm, p * zoom + 0.5, level(5.0)).rgb;
+    float3 mid = art.sample(sm, uv * 0.8 + 0.5, level(3.0)).rgb;
+    float3 col = mix(soft, mid, 0.25);
+    col = col * col * 0.45 * (0.85 + 0.3 * u.bass * u.intensity);
+    col *= 0.55 + 0.45 * smoothstep(0.0, 0.8, length(uv));
+    return col;
+}
+
 fragment float4 fmain(VOut in [[stage_in]],
                       constant Uniforms& u [[buffer(0)]],
-                      constant float* sp [[buffer(1)]]) {
+                      constant float* sp [[buffer(1)]],
+                      texture2d<float> art [[texture(0)]]) {
     // Position on the (possibly multi-display) canvas.
     float2 g = u.viewRect.xy + in.uv * u.viewRect.zw;
     float2 uv = (g - 0.5 * u.canvas) / u.canvas.y;
@@ -548,11 +592,15 @@ fragment float4 fmain(VOut in [[stage_in]],
     else if (u.scene == 9) col = liquid(uv, u, sp);
     else if (u.scene == 10) col = bokeh(uv, u, sp);
     else if (u.scene == 11) col = aurora(uv, u, sp);
+    else if (u.scene == 12) col = waves(uv, u, sp);
+    else if (u.scene == 13) col = nebula(uv, u, sp);
+    else if (u.scene == 14) col = albumGlow(uv, u, art);
     else col = renderVoxels(uv, u, sp);
 
     // Vignette, tonemap, gamma.
     float2 q = in.uv;
     if (u.scene >= 6) col *= 1.0 - 0.3 * u.dim;   // a little darker behind lyrics
+    col *= u.pad;                                 // background brightness setting
     if (u.scene < 6) col *= 0.55 + 0.45 * pow(16.0 * q.x * q.y * (1.0 - q.x) * (1.0 - q.y), 0.2);
     col += edgeGlow(q, u);
     col = 1.0 - exp(-col * 1.6);

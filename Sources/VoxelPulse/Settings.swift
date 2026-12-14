@@ -25,6 +25,9 @@ enum Scenes {
         SceneInfo(name: "Liquid", shader: 9),
         SceneInfo(name: "Bokeh Lights", shader: 10),
         SceneInfo(name: "Aurora", shader: 11),
+        SceneInfo(name: "Waves", shader: 12),
+        SceneInfo(name: "Nebula", shader: 13),
+        SceneInfo(name: "Album Glow", shader: 14),
         SceneInfo(name: "Neon Avenue (voxel)", shader: 0),
         SceneInfo(name: "Pulse Terrain (voxel)", shader: 1),
         SceneInfo(name: "Spectrum Field (voxel)", shader: 2),
@@ -243,6 +246,12 @@ final class Settings {
             "upNext": false,
             "autoLatency": true,
             "sceneEverySong": false,
+            "backgroundBrightness": 1.0,
+            "animationSpeed": 1.0,
+            "lyricsOpacity": 1.0,
+            "sceneOnDrop": false,
+            "syncedOnly": false,
+            "glowFollowsMusic": true,
             "dualPreset": DualPreset.duo.rawValue,
             "shuffleStyles": false,
             "hideWhenPaused": true,
@@ -353,6 +362,51 @@ final class Settings {
         set { d.set(newValue.rawValue, forKey: "lyricPosition") }
     }
     /// Show the next line faintly under single-word styles.
+    private func clamped(_ key: String, _ lo: Double, _ hi: Double) -> Double {
+        min(max(d.double(forKey: key), lo), hi)
+    }
+
+    /// Background brightness multiplier (0.4 = dim, 1.4 = bright).
+    var backgroundBrightness: Double {
+        get { clamped("backgroundBrightness", 0.3, 1.5) }
+        set { d.set(newValue, forKey: "backgroundBrightness") }
+    }
+
+    /// How fast the backgrounds move (0.3 = slow motion, 2 = double speed).
+    var animationSpeed: Double {
+        get { clamped("animationSpeed", 0.25, 2.5) }
+        set { d.set(newValue, forKey: "animationSpeed") }
+    }
+
+    /// Opacity of the lyrics (0.3…1).
+    var lyricsOpacity: Double {
+        get { clamped("lyricsOpacity", 0.25, 1) }
+        set { d.set(newValue, forKey: "lyricsOpacity") }
+    }
+
+    /// Jump to a new background when the music drops (a big surge after a quiet part).
+    var sceneOnDrop: Bool {
+        get { d.bool(forKey: "sceneOnDrop") }
+        set { d.set(newValue, forKey: "sceneOnDrop") }
+    }
+
+    /// Hide lyrics whose word timing would only be estimated.
+    var syncedOnly: Bool {
+        get { d.bool(forKey: "syncedOnly") }
+        set { d.set(newValue, forKey: "syncedOnly") }
+    }
+
+    /// Fade the edge glow out while no music is playing.
+    var glowFollowsMusic: Bool {
+        get { d.bool(forKey: "glowFollowsMusic") }
+        set { d.set(newValue, forKey: "glowFollowsMusic") }
+    }
+
+    /// Forgets every setting (keeps imported lyrics and the lyrics cache).
+    func resetAll() {
+        if let id = Bundle.main.bundleIdentifier { d.removePersistentDomain(forName: id) }
+    }
+
     /// Switch to a different background whenever the song changes.
     var sceneEverySong: Bool {
         get { d.bool(forKey: "sceneEverySong") }
