@@ -66,10 +66,17 @@ enum ArticleProse {
 extension LyricsOverlayView {
 
     func article(_ lines: [LyricLine], li: Int, wi: Int, lineChanged: Bool) {
-        if lineChanged || articlePage == nil {
-            articleBuild(lines, current: li)
+        if lineChanged || articlePage == nil || articleLine != li {
+            articleBuild(lines[li].words, index: li)
         }
         articleMark(lines[li], upTo: wi)
+    }
+
+    /// No one is singing (intro, instrumental break, pause, no lyrics found):
+    /// keep a page of the article on screen, just without a highlighted line.
+    func articleIdle() {
+        guard articleLine != -1 else { return }
+        articleBuild([], index: -1)
     }
 
     // MARK: Look
@@ -129,16 +136,21 @@ extension LyricsOverlayView {
 
     // MARK: Page
 
-    func articleBuild(_ lines: [LyricLine], current li: Int) {
-        let look = li % 3
+    /// Builds a page with `lyric` as a centred line in the middle of the
+    /// article; with no words, just the article (`index` -1).
+    func articleBuild(_ lyric: [LyricWord], index li: Int) {
+        let look = (li + 3) % 3
         let (paperColor, ink) = articlePaper(look)
 
-        let size = max(24, H * 0.105)                     // huge: a close-up of the page, ~7 rows on screen
-        let rowH = size * 1.16
-        let lyricSize = size * 0.96
+        // A close-up of the page, ~12 rows on screen; the lyric-size setting scales it.
+        let size = max(18, H * 0.062 * CGFloat(Settings.shared.lyricScale))
+        let rowH = size * 1.2
+        let lyricSize = size * 1.25
+        let lyricRowH = lyricSize * 1.2
         let sheetW = W * 1.5, sheetH = H * 1.6              // overfills the screen even when tilted
-        let columnW = W * 1.12                             // just wider than the screen: text bleeds off the edges
+        let columnW = W * 1.08                             // just wider than the screen: text bleeds off the edges
         let margin = (sheetW - columnW) / 2
+        let lyricInset = (columnW - W * 0.84) / 2           // the lyric always fits on screen
 
         // Same song, same clippings (a stable number from the track ID).
         let songSeed = (trackID ?? "").unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) % 100_003 }
@@ -150,23 +162,40 @@ extension LyricsOverlayView {
         para.minimumLineHeight = rowH
         para.maximumLineHeight = rowH
         para.alignment = .justified
+        // The lyric gets its own centred paragraph, like a pull quote.
+        let lyricPara = NSMutableParagraphStyle()
+        lyricPara.minimumLineHeight = lyricRowH
+        lyricPara.maximumLineHeight = lyricRowH
+        lyricPara.alignment = .center
+        lyricPara.firstLineHeadIndent = lyricInset
+        lyricPara.headIndent = lyricInset
+        lyricPara.tailIndent = -lyricInset
+        lyricPara.paragraphSpacingBefore = rowH * 0.35
+        lyricPara.paragraphSpacing = rowH * 0.35
         // Italic above the lyric and upright below, as if two clippings met.
         let above: [NSAttributedString.Key: Any] = [.font: articleFont(size, italic: true), .paragraphStyle: para, .foregroundColor: ink]
         let below: [NSAttributedString.Key: Any] = [.font: articleFont(size, italic: false), .paragraphStyle: para, .foregroundColor: ink]
         // The lyric only takes up room here; its words are drawn as separate
         // layers on top so each can change colour as it's sung.
-        let lyricAttrs: [NSAttributedString.Key: Any] = [.font: articleLyricFont(lyricSize), .paragraphStyle: para,
+        let lyricAttrs: [NSAttributedString.Key: Any] = [.font: articleLyricFont(lyricSize), .paragraphStyle: lyricPara,
                                                          .foregroundColor: NSColor.clear]
-        let text = NSMutableAttributedString(string: before + " ", attributes: above)
-        let lineStart = text.length
+        let text = NSMutableAttributedString(string: before, attributes: above)
+        let lineStart: Int
         var wordRanges: [NSRange] = []
-        for (k, w) in lines[li].words.enumerated() {
-            if k > 0 { text.append(NSAttributedString(string: " ", attributes: lyricAttrs)) }
-            wordRanges.append(NSRange(location: text.length, length: (w.text as NSString).length))
-            text.append(NSAttributedString(string: w.text, attributes: lyricAttrs))
+        if lyric.isEmpty {
+            text.append(NSAttributedString(string: " ", attributes: above))
+            lineStart = text.length
+        } else {
+            text.append(NSAttributedString(string: "\n", attributes: above))
+            lineStart = text.length
+            for (k, w) in lyric.enumerated() {
+                if k > 0 { text.append(NSAttributedString(string: " ", attributes: lyricAttrs)) }
+                wordRanges.append(NSRange(location: text.length, length: (w.text as NSString).length))
+                text.append(NSAttributedString(string: w.text, attributes: lyricAttrs))
+            }
+            text.append(NSAttributedString(string: "\n", attributes: lyricAttrs))
         }
-        let lineEnd = text.length
-        text.append(NSAttributedString(string: " " + after, attributes: below))
+        text.append(NSAttributedString(string: after, attributes: below))
 
         let storage = NSTextStorage(attributedString: text)
         let lm = NSLayoutManager()
@@ -178,32 +207,32 @@ extension LyricsOverlayView {
         func rect(_ chars: NSRange) -> CGRect {
             lm.boundingRect(forGlyphRange: lm.glyphRange(forCharacterRange: chars, actualCharacterRange: nil), in: container)
         }
-        let lineRect = rect(NSRange(location: lineStart, length: lineEnd - lineStart))
+        // With no lyric, centre on the join between the two clippings.
+        let lineRect = lyric.isEmpty
+            ? rect(NSRange(location: max(0, lineStart - 1), length: 1))
+            : wordRanges.map(rect).reduce(CGRect.null) { $0.union($1) }
 
         // Sheet space is bottom-up; text space is top-down. Put the lyric at the
-        // sheet's middle (slightly off-centre, the way a camera would frame it).
+        // sheet's middle, which is the middle of the screen.
         let visible = CGRect(x: 0, y: lineRect.midY - sheetH / 2, width: columnW, height: sheetH)
         func sheetY(_ y: CGFloat) -> CGFloat { sheetH - (y - visible.minY) }
 
         // The paper sheet: tilted back in 3D and turned a touch, with a shadow.
         let sheet = CALayer()
         sheet.bounds = CGRect(x: 0, y: 0, width: sheetW, height: sheetH)
-        // Pan sideways so the lyric is centred on screen, without showing the sheet's edge.
-        let lyricMidX = margin + lineRect.midX
-        let slack = (columnW - W) / 2                    // never pan past the end of the text
-        let pan = max(-slack, min(slack, sheetW / 2 - lyricMidX))
-        sheet.position = CGPoint(x: W / 2 + pan, y: H * 0.52)
+        // The lyric paragraph is centred in the column, and the column on the sheet.
+        sheet.position = CGPoint(x: W / 2, y: H / 2)
         sheet.backgroundColor = grainyPaper(paperColor)
         // Seen from a little above: the top recedes, the bottom rows come closer.
         var tilt = CATransform3DIdentity
         tilt.m34 = -1 / 2400
-        tilt = CATransform3DRotate(tilt, look == 1 ? 0.20 : 0.16, 1, 0, 0)
-        tilt = CATransform3DRotate(tilt, look == 2 ? 0.02 : -0.015, 0, 0, 1)
+        tilt = CATransform3DRotate(tilt, look == 1 ? 0.14 : 0.11, 1, 0, 0)
+        tilt = CATransform3DRotate(tilt, look == 2 ? 0.012 : -0.01, 0, 0, 1)
         sheet.transform = tilt
 
         // Highlighter marks, behind the text, blended into the paper.
         var marks: [CALayer] = []
-        let markH = rowH * 0.86
+        let markH = lyricRowH * 0.86
         for (k, r) in wordRanges.enumerated() {
             var box = rect(r)
             if k + 1 < wordRanges.count {
@@ -221,7 +250,7 @@ extension LyricsOverlayView {
             m.bounds = CGRect(x: 0, y: 0, width: 0, height: markH)
             // A hand-drawn stroke: a little low, a little crooked.
             m.position = CGPoint(x: margin + box.minX - size * 0.1,
-                                 y: sheetY(box.midY) - rowH * 0.06 + CGFloat(k % 2 == 0 ? 1 : -1) * size * 0.02)
+                                 y: sheetY(box.midY) - lyricRowH * 0.06 + CGFloat(k % 2 == 0 ? 1 : -1) * size * 0.02)
             m.setValue(box.width + size * 0.2, forKey: "fullWidth")
             m.transform = CATransform3DMakeRotation(k % 2 == 0 ? -0.008 : 0.006, 0, 0, 1)
             sheet.addSublayer(m)
@@ -232,15 +261,15 @@ extension LyricsOverlayView {
         for (k, r) in wordRanges.enumerated() {
             let box = rect(r)
             let t = CATextLayer()
-            t.string = lines[li].words[k].text
+            t.string = lyric[k].text
             t.font = articleLyricFont(lyricSize)
             t.fontSize = lyricSize
             t.foregroundColor = articleUnsung
             t.contentsScale = scale
             t.alignmentMode = .left
-            t.bounds = CGRect(x: 0, y: 0, width: box.width + lyricSize, height: rowH)
+            t.bounds = CGRect(x: 0, y: 0, width: box.width + lyricSize, height: lyricRowH)
             t.anchorPoint = CGPoint(x: 0, y: 0.5)
-            t.position = CGPoint(x: margin + box.minX, y: sheetY(box.midY) + rowH * 0.02)
+            t.position = CGPoint(x: margin + box.minX, y: sheetY(box.midY) + lyricRowH * 0.02)
             t.shadowColor = CGColor(gray: 1, alpha: 1)
             t.shadowOpacity = 0
             t.shadowRadius = lyricSize * 0.12
@@ -250,7 +279,7 @@ extension LyricsOverlayView {
 
         // The text twice: a soft, out-of-focus copy for the page and a sharp
         // copy that only shows around the highlighted line (depth of field).
-        let lyricBand = (lineRect.height / 2 + rowH * 0.8) / sheetH   // half-height, as a fraction
+        let lyricBand = (lineRect.height / 2 + rowH * 1.6) / sheetH   // half-height, as a fraction
         let centre = (sheetY(lineRect.midY)) / sheetH
         func pageText(sharp: Bool) -> ArticleTextLayer {
             let t = ArticleTextLayer()
@@ -290,10 +319,9 @@ extension LyricsOverlayView {
         page.addSublayer(sheet)
         let push = CABasicAnimation(keyPath: "transform")
         push.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
-        var end = CATransform3DMakeScale(1.07, 1.07, 1)
-        end = CATransform3DTranslate(end, look == 1 ? -W * 0.012 : W * 0.012, H * 0.008, 0)
-        push.toValue = NSValue(caTransform3D: end)
-        push.duration = 12
+        // Scaling about the screen's centre keeps the lyric centred.
+        push.toValue = NSValue(caTransform3D: CATransform3DMakeScale(1.035, 1.035, 1))
+        push.duration = lyric.isEmpty ? 30 : 12
         push.timingFunction = CAMediaTimingFunction(name: .easeOut)
         push.fillMode = .forwards
         push.isRemovedOnCompletion = false

@@ -193,15 +193,23 @@ final class LyricsOverlayView: NSView {
         } else if lineIndex != nil {
             clearLyrics()
         }
+        // Article keeps its page on screen while no one is singing.
+        if style == .article && lineIndex == nil { articleIdle() }
 
         // Text size, vertical position, and a little breath on the beat.
         let settings = Settings.shared
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let s = (1 + 0.035 * CGFloat(beat)) * CGFloat(settings.lyricScale)
-        var t = CATransform3DMakeTranslation(0, settings.lyricPosition.offset * H, 0)
-        t = CATransform3DScale(t, s, s, 1)
-        stage.transform = t
+        if style == .article {
+            // The page fills the screen and stays centred; its text size
+            // already follows the lyric-size setting.
+            stage.transform = CATransform3DIdentity
+        } else {
+            let s = (1 + 0.035 * CGFloat(beat)) * CGFloat(settings.lyricScale)
+            var t = CATransform3DMakeTranslation(0, settings.lyricPosition.offset * H, 0)
+            t = CATransform3DScale(t, s, s, 1)
+            stage.transform = t
+        }
         CATransaction.commit()
     }
 
