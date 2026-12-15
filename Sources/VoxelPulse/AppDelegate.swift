@@ -104,8 +104,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             w.showAll()
             return w
         }
+        makeDisplayNamesUnique()
         applyDisplaySetup()
         updatePauseState()
+    }
+
+    /// Two monitors of the same model share a name, and in rare cases (no serial
+    /// number) an ID too. Number the repeats so each display keeps its own
+    /// settings and can be told apart in menus: "DELL U2720Q", "DELL U2720Q (2)".
+    private func makeDisplayNamesUnique() {
+        var keys: [String: Int] = [:], names: [String: Int] = [:]
+        for w in windows {
+            let k = (keys[w.displayKey] ?? 0) + 1
+            keys[w.displayKey] = k
+            if k > 1 { w.displayKey += "#\(k)" }
+            let n = (names[w.displayName] ?? 0) + 1
+            names[w.displayName] = n
+            w.displayLabel = n > 1 ? "\(w.displayName) (\(n))" : w.displayName
+        }
+    }
+
+    /// The lyric style saved for a display.
+    private func lyricStyle(for w: WallpaperWindow) -> LyricStyle {
+        settings.lyricStyle(forDisplay: w.displayKey, legacyName: w.displayName, isMain: w.isMainDisplay)
+    }
+
+    private func displayInfos() -> [DisplayInfo] {
+        windows.map { DisplayInfo(id: $0.displayKey, name: $0.displayLabel, legacyName: $0.displayName, isMain: $0.isMainDisplay) }
     }
 
     /// Applies the multi-display mode and each display's lyric style.
@@ -127,7 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 w.wallpaperView.spanCanvas = canvas.size
             }
             w.lyricsView.style = settings.lyricsEnabled
-                ? settings.lyricStyle(forDisplay: w.displayName, isMain: w.isMainDisplay)
+                ? lyricStyle(for: w)
                 : .off
             w.lyricsWindow.setLayer(settings.lyricsLayer)
             // One Screen mode: other displays keep their normal desktop picture.
@@ -202,7 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// A random style on each display for the new song (not saved).
     private func shuffleLyricStyles() {
-        let pool = LyricStyle.allCases.filter { $0 != .off }
+        let pool = LyricStyle.singleWord + LyricStyle.wholeLine
         var last: LyricStyle?
         for w in windows {
             var pick = pool.randomElement() ?? .spotlight
@@ -358,7 +383,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let bg = NSMenuItem(title: "Background: \(Scenes.all[settings.scene].name)", action: nil, keyEquivalent: "")
         let bgMenu = NSMenu()
         for (i, scene) in Scenes.all.enumerated() {
-            if i > 0 && scene.shader < 6 && Scenes.all[i - 1].shader >= 6 { bgMenu.addItem(.separator()) }
+            func voxel(_ shader: Int) -> Bool { shader < 6 || shader == 15 }
+            if i > 0 && voxel(scene.shader) != voxel(Scenes.all[i - 1].shader) { bgMenu.addItem(.separator()) }
             let it = NSMenuItem(title: scene.name, action: #selector(pickScene(_:)), keyEquivalent: i < 9 ? "\(i + 1)" : "")
             it.tag = i
             it.target = self
@@ -479,12 +505,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // One style picker per display.
         for (i, w) in windows.enumerated() {
-            let label = w.isMainDisplay ? "\(w.displayName) (main)" : w.displayName
-            let current = settings.lyricStyle(forDisplay: w.displayName, isMain: w.isMainDisplay)
+            let label = w.isMainDisplay ? "\(w.displayLabel) (main)" : w.displayLabel
+            let current = lyricStyle(for: w)
             let m = NSMenuItem(title: label, action: nil, keyEquivalent: "")
             let styles = NSMenu()
-            let groups: [(String, [LyricStyle])] = [("One Word at a Time", LyricStyle.singleWord),
-                                                    ("Whole Line", LyricStyle.wholeLine),
+            let groups: [(String, [LyricStyle])] = [("Kinetic", LyricStyle.singleWord),
+                                                    ("Composed", LyricStyle.wholeLine),
                                                     ("", [.off])]
             for (g, (heading, list)) in groups.enumerated() {
                 if g > 0 { styles.addItem(.separator()) }
@@ -620,7 +646,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func pickLyricStyle(_ sender: NSMenuItem) {
         let i = sender.tag / 100, k = sender.tag % 100
         guard windows.indices.contains(i), LyricStyle.allCases.indices.contains(k) else { return }
-        settings.setLyricStyle(LyricStyle.allCases[k], forDisplay: windows[i].displayName)
+        settings.setLyricStyle(LyricStyle.allCases[k], forDisplay: windows[i].displayKey)
         if !settings.lyricsEnabled { settings.lyricsEnabled = true }
         applyDisplaySetup()
     }
@@ -822,12 +848,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let style: LyricStyle
             switch p {
             case .single: style = isMain ? .spotlight : .off
-            case .duo: style = isMain ? .spotlight : .line
+            case .duo: style = isMain ? .spotlight : .karaoke
             case .visualsAndLyrics: style = isMain ? .off : .karaoke
-            case .panorama: style = isMain ? .spotlight : .line
-            case .mirror: style = settings.lyricStyle(forDisplay: main?.displayName ?? "", isMain: true)
+            case .panorama: style = isMain ? .spotlight : .karaoke
+            case .mirror: style = main.map { lyricStyle(for: $0) } ?? .spotlight
             }
-            settings.setLyricStyle(style, forDisplay: w.displayName)
+            settings.setLyricStyle(style, forDisplay: w.displayKey)
         }
         switch p {
         case .panorama: settings.displayMode = .span
@@ -836,7 +862,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyDisplaySetup()
         updatePauseState()
         settingsWindow.model.dualPreset = p
-        settingsWindow.model.setDisplays(windows.map { DisplayInfo(id: $0.displayName, isMain: $0.isMainDisplay) })
+        settingsWindow.model.setDisplays(displayInfos())
     }
 
     @objc private func toggleLogin() {
@@ -859,7 +885,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Settings window
 
     @objc private func openSettings() {
-        settingsWindow.model.setDisplays(windows.map { DisplayInfo(id: $0.displayName, isMain: $0.isMainDisplay) })
+        settingsWindow.model.setDisplays(displayInfos())
         refreshSettingsStatus(force: true)
         settingsWindow.show()
     }
@@ -1004,16 +1030,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Moves every display to the next lyric style and saves it.
     private func cycleLyricStyles() {
-        let all = LyricStyle.allCases.filter { $0 != .off }
+        let all = LyricStyle.singleWord + LyricStyle.wholeLine
         for w in windows {
-            let cur = settings.lyricStyle(forDisplay: w.displayName, isMain: w.isMainDisplay)
+            let cur = lyricStyle(for: w)
             let i = all.firstIndex(of: cur) ?? -1
-            settings.setLyricStyle(all[(i + 1) % all.count], forDisplay: w.displayName)
+            settings.setLyricStyle(all[(i + 1) % all.count], forDisplay: w.displayKey)
         }
         if !settings.lyricsEnabled { settings.lyricsEnabled = true }
         applyDisplaySetup()
         if let main = windows.first(where: { $0.isMainDisplay }) {
-            HUD.shared.show(settings.lyricStyle(forDisplay: main.displayName, isMain: true).title, symbol: "textformat")
+            HUD.shared.show(lyricStyle(for: main).title, symbol: "textformat")
         }
     }
 

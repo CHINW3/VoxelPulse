@@ -187,13 +187,18 @@ final class NowPlayingMonitor: NSObject {
                     self.lyricsCache[np.id] = text
                     np.libraryLyrics = text.isEmpty ? nil : text
                 }
-                // Album colours (fetched once per track).
-                if self.hueCache[np.id] == nil {
+                // Album artwork and its colours (fetched once per track). The two
+                // caches are filled and emptied together, so a song played again
+                // after the cache was emptied gets its artwork back.
+                if self.artCache[np.id] == nil {
                     if self.artworkScript == nil { self.artworkScript = NSAppleScript(source: Self.artworkSource) }
                     var err: NSDictionary?
                     let data = self.artworkScript?.executeAndReturnError(&err).data ?? Data()
+                    if self.artCache.count >= 20 {
+                        self.artCache.removeAll()
+                        self.hueCache.removeAll()
+                    }
                     self.hueCache[np.id] = Self.dominantHues(data) ?? []
-                    if self.artCache.count > 20 { self.artCache.removeAll() }
                     self.artCache[np.id] = data
                 }
                 if let art = self.artCache[np.id], !art.isEmpty { np.artwork = art }

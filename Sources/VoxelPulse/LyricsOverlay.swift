@@ -50,18 +50,6 @@ final class LyricsOverlayView: NSView {
     var palette = LyricPalette.from(hue: 0)
     var countdownLayer: CALayer?
     var neonGlow: CATextLayer?
-    // Journal
-    var journalPage: CALayer?
-    var journalRow = 0
-    var journalPages = 0
-    var journalFilled = 0
-    var journalX: CGFloat = 0
-    var journalSize: CGFloat = 20
-    // Newspaper
-    var newsHeadline: [CATextLayer]?
-    var newsStories: [CATextLayer] = []
-    var trackTitle = ""
-
     // Spotlight
     var spotCurrent: CATextLayer?
     var spotTrail: [CATextLayer] = []
@@ -96,6 +84,11 @@ final class LyricsOverlayView: NSView {
     var upNextLayer: CATextLayer?
     var upNextText = ""
     var fontCache: [String: NSFont] = [:]
+    var articlePage: CALayer?          // Article: the current clipping
+    var articleMarks: [CALayer] = []   // Article: highlighter under each sung word
+    var articleWords: [CATextLayer] = [] // Article: the lyric's words, drawn over the page
+    var articleMarked = 0
+    var articleLine: Int?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -137,7 +130,6 @@ final class LyricsOverlayView: NSView {
         // Title card
         if let card = f.titleCard, f.lineIndex == nil {
             if titleCard == nil { showTitle(card.title, card.artist) }
-            trackTitle = card.title
         } else if titleCard != nil {
             hideTitle()
         }
@@ -154,7 +146,7 @@ final class LyricsOverlayView: NSView {
                     // Show any skipped words quickly so the trail stays complete.
                     let from = (lineChanged || wordIndex == nil) ? wi : min(wi, (wordIndex ?? wi) + 1)
                     for k in from...wi { spotlightPush(line.words[k].text) }
-                case .line:
+                case .line, .journal, .newspaper:
                     lineBuilder(line, wordIndex: wi, lineChanged: lineChanged)
                 case .karaoke:
                     if lineChanged { buildPage(f.lines, current: li) }
@@ -180,12 +172,10 @@ final class LyricsOverlayView: NSView {
                     scroll(f, li: li)
                 case .gradient:
                     gradientLine(line, wi: wi, lineChanged: lineChanged)
+                case .article:
+                    article(f.lines, li: li, wi: wi, lineChanged: lineChanged)
                 case .poster:
                     poster(line, wi: wi, lineChanged: lineChanged)
-                case .journal:
-                    journal(line, wi: wi, lineChanged: lineChanged)
-                case .newspaper:
-                    newspaper(line, wi: wi, lineChanged: lineChanged)
                 case .off:
                     break
                 }
@@ -198,6 +188,8 @@ final class LyricsOverlayView: NSView {
             lineIndex = li
             wordIndex = wi
             isShowingLyrics = true
+        } else if f.shouldHideLyrics {
+            if lineIndex != nil { clearLyrics() }
         } else if lineIndex != nil {
             clearLyrics()
         }
@@ -278,9 +270,12 @@ final class LyricsOverlayView: NSView {
         l.alignmentMode = .center
         l.contentsScale = scale
         l.bounds = CGRect(origin: .zero, size: measure(text, size))
-        l.shadowColor = CGColor(gray: 0, alpha: 1)
-        l.shadowOpacity = 0.45
-        l.shadowRadius = max(2, size * 0.06)
+        // Keep ordinary text crisp. Styles that are meant to glow (Spotlight,
+        // Neon, Line Builder, etc.) opt into a stronger shadow explicitly;
+        // applying a large glow to every word makes unrelated backgrounds muddy.
+        l.shadowColor = palette.current
+        l.shadowOpacity = 0.12
+        l.shadowRadius = max(1, size * 0.035)
         l.shadowOffset = .zero
         return l
     }
@@ -398,6 +393,9 @@ final class LyricsOverlayView: NSView {
         let m = measure(word, size)
         if m.width > W * 0.86 { size *= (W * 0.86) / m.width }
         let big = textLayer(word, size: size, color: palette.white)
+        big.shadowColor = palette.current
+        big.shadowOpacity = 1
+        big.shadowRadius = max(8, size * 0.24)
         stage.addSublayer(big)
         place(big, at: CGPoint(x: W / 2, y: H * 0.46))
         popIn(big, from: 0.55, blurFrom: 16)
@@ -457,7 +455,11 @@ final class LyricsOverlayView: NSView {
         CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
         for (i, l) in lineLayers.enumerated() {
             if !added.contains(l) { l.position = layout.centers[i] }
-            l.foregroundColor = i == wi ? palette.current : palette.history
+            let active = i == wi
+            l.foregroundColor = active ? palette.current : palette.history
+            l.shadowColor = active ? palette.current : palette.history
+            l.shadowOpacity = active ? 0.95 : 0.42
+            l.shadowRadius = active ? max(7, size * 0.2) : max(3, size * 0.09)
         }
         CATransaction.commit()
     }

@@ -276,7 +276,13 @@ final class WallpaperView: MTKView, MTKViewDelegate {
 final class WallpaperWindow: NSWindow {
     let wallpaperView: WallpaperView
     let lyricsWindow: LyricsWindow
+    /// The display's name as macOS gives it (identical monitors share it).
     let displayName: String
+    /// What menus and Settings show; made unique by the app ("Name (2)").
+    var displayLabel: String
+    /// Lasting, unique key for per-display settings (made unique by the app
+    /// if macOS ever reports the same ID for two displays).
+    var displayKey: String
     let isMainDisplay: Bool
     var lyricsView: LyricsOverlayView { lyricsWindow.overlay }
 
@@ -285,6 +291,8 @@ final class WallpaperWindow: NSWindow {
         wallpaperView = WallpaperView(frame: bounds, engine: engine)
         lyricsWindow = LyricsWindow(screen: screen)
         displayName = screen.localizedName
+        displayLabel = screen.localizedName
+        displayKey = WallpaperWindow.persistentKey(for: screen) ?? screen.localizedName
         isMainDisplay = screen == NSScreen.screens.first
         super.init(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         setFrame(screen.frame, display: false)
@@ -302,6 +310,15 @@ final class WallpaperWindow: NSWindow {
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    /// The display's UUID, which macOS keeps the same across restarts and
+    /// reconnections and which differs between two monitors of the same model.
+    static func persistentKey(for screen: NSScreen) -> String? {
+        guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+              let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue(),
+              let text = CFUUIDCreateString(nil, uuid) else { return nil }
+        return "display:" + (text as String)
+    }
 
     func showAll() {
         orderBack(nil)

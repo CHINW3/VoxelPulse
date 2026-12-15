@@ -3,19 +3,22 @@
 A music-reactive live wallpaper for macOS, with word-by-word synced lyrics
 from Apple Music, spread across all of your displays.
 
-- **8 scenes rendered in Metal**: six voxel worlds (Neon Avenue, Pulse
-  Terrain, Spectrum Field, Bass Tunnel, Resonance Orb, Voxel Rain) and two
-  smooth backdrops made for lyrics (**Aura**, **Silk**, **Liquid**, **Bokeh Lights**, **Aurora**, **Waves**, **Nebula**, and **Album Glow**, which turns the song's cover art into the background).
+- **New in 2.0: Article lyrics.** Each lyric line appears inside a huge,
+  tilted page of magazine text, and a yellow highlighter sweeps across each
+  word as it's sung, like a highlighted article in a video explainer.
+- **17 scenes rendered in Metal**: seven voxel worlds (Neon Avenue, Pulse
+  Terrain, Spectrum Field, Bass Tunnel, Resonance Orb, Voxel Rain and the new
+  **Ripple Planet**), the new **Kaleidoscope** and **Vortex**, and eight
+  atmospheric backdrops made for lyrics (**Aura**, **Silk**, **Liquid**, **Bokeh Lights**, **Aurora**, **Waves**, **Nebula**, and **Album Glow**, which turns the song's cover art into the background).
 - **Reacts to everything your Mac plays**: Apple Music, Spotify, YouTube,
   anything. A Core Audio system tap analyses it on-device into 32 bands,
   bass/mid/treble and beats. Nothing is recorded.
 - **Synced lyrics from Apple Music**: VoxelPulse reads the current song and
   playback position from the Music app, then fetches time-synced lyrics from
-  [LRCLIB](https://lrclib.net). There are **20 animated lyric styles**:
-  - *One word at a time*: Spotlight, Slam, Streak, Tilt, Bounce, Ripple,
-    Aperture, Shatter, Springy, Ticker
-  - *Whole line*: Line Builder, Karaoke, Marker, Typewriter, Collage, Word Cloud,
-    Chroma, Stars, Tunnel, Scroll
+  [LRCLIB](https://lrclib.net). The style picker focuses on nine distinct
+  looks: Spotlight, Streak, Wave, Neon, Cinematic, Karaoke, Gradient, Stars
+  and Article.
+  Older saved style preferences are safely mapped to the closest retained layout.
 - **Lyric colours**: pick one of 12 colours, or **Album Artwork** to take the
   colours from the song's cover.
 - **Edge glow**: light flows around the edges of each screen in the lyric
@@ -26,7 +29,7 @@ from Apple Music, spread across all of your displays.
 - **Import your own lyrics**: an `.lrc` file (timed) or `.txt` file for the song
   that's playing. Imported lyrics are always used first for that song.
 - **Multi-display**: each display picks its own lyric style. By default the
-  main display gets Spotlight and the others get Line Builder. Backgrounds can
+  main display gets Spotlight and the others get Karaoke. Backgrounds can
   be the same on every display, different per display, or one scene spanning
   all of them.
 - Lives in the menu bar. Pauses when a full-screen app covers the desktop,

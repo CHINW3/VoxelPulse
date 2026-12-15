@@ -98,7 +98,8 @@ extension LyricsOverlayView {
     func updateUpNext(_ f: LyricFrame, li: Int?) {
         let wanted: String
         if Settings.shared.upNext, let li, li + 1 < f.lines.count,
-           LyricStyle.singleWord.contains(style) || style == .line {
+           style != .article,  // the page already shows plenty of text
+           LyricStyle.singleWord.contains(style) || LyricStyle.wholeLine.contains(style) {
             wanted = f.lines[li + 1].text
         } else {
             wanted = ""
@@ -117,9 +118,6 @@ extension LyricsOverlayView {
     }
 
     func clearStyles() {
-        if let p = journalPage { dismiss(p, dy: -H * 0.05, duration: 0.4) }
-        journalPage = nil
-        newsHeadline = nil
         if let u = upNextLayer { dismiss(u) }
         upNextLayer = nil
         upNextText = ""
@@ -133,6 +131,7 @@ extension LyricsOverlayView {
         group = nil; groupWords = []; groupExtras = []; groupFilled = 0; groupCenters = []
         caret = nil; chromaGhosts = []; starPath = nil; starLengths = []
         reel = nil; reelLines = []; reelOffsets = []; reelKey = ""
+        articleClear()
     }
 
     func resetStyles() {
@@ -142,6 +141,7 @@ extension LyricsOverlayView {
         group = nil; groupWords = []; groupExtras = []; groupFilled = 0; groupCenters = []
         caret = nil; chromaGhosts = []; starPath = nil; starLengths = []
         reel = nil; reelLines = []; reelOffsets = []; reelKey = ""
+        articleReset()
     }
 
     // MARK: Single-word styles

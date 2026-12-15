@@ -261,6 +261,61 @@ static bool sceneRain(int3 ip, constant Uniforms& u, constant float* sp, thread 
     return true;
 }
 
+// 15 · Ripple Planet — the top of a small world made of glowing voxels. A swell
+// rolls out from the middle, every beat sends a bright ring racing across the
+// surface, and a halo hovers above, breathing with the bass.
+static bool scenePlanet(int3 ip, constant Uniforms& u, constant float* sp, thread Voxel& v) {
+    float3 p = float3(ip) + 0.5;
+    float r = length(p.xz);
+
+    // The halo: a tilted ring of light above the surface.
+    if (p.y > 12.0) {
+        float3 q = p - float3(0.0, 19.0, 0.0);
+        float ct = cos(0.42), st = sin(0.42);
+        q = float3(q.x, q.y * ct - q.z * st, q.y * st + q.z * ct);
+        float ringR = 9.0 + 3.0 * u.bass * u.intensity;
+        float d = length(float2(length(q.xz) - ringR, q.y));
+        if (d < 1.25) {
+            float ang = atan2(q.z, q.x);
+            v.col = mix(u.glowA.rgb, float3(1.0), 0.35);
+            v.emit = 1.4 + 2.5 * spec(sp, int(fract(ang / 6.28318 + 0.5) * 31.0)) * u.intensity + 2.0 * u.beat;
+            return true;
+        }
+        // A few motes of light drifting up.
+        if (p.y < 40.0 && r < 54.0 && hash31(floor(p + float3(0.0, floor(u.time * 2.0), 0.0))) > 0.9996) {
+            v.col = mix(u.glowB.rgb, float3(1.0), 0.5);
+            v.emit = 2.5;
+            return true;
+        }
+        return false;
+    }
+    if (r > 58.0) return false;
+
+    // The dome: the cap of a large sphere, so the horizon falls away.
+    float R = 120.0;
+    float ground = sqrt(max(R * R - r * r, 0.0)) - R;
+    // A steady swell plus a ring sent out by each beat.
+    float sinceBeat = -log(max(u.beat, 0.002)) / 5.5;
+    float k = (r - sinceBeat * 42.0) / 3.5;
+    float ring = exp(-k * k) * u.beat * 6.0 * u.intensity;
+    float swell = sin(r * 0.33 - u.time * 2.0) * (0.6 + 2.6 * u.bass * u.intensity) * exp(-r * 0.025);
+    float band = spec(sp, int(r / 58.0 * 31.0));
+    float n = vnoise(p.xz * 0.11 + float2(u.time * 0.05, 0.0)) * 3.0;
+    float h = ground + 4.0 + swell + ring + band * 4.0 * u.intensity + n;
+
+    if (p.y > h || p.y < ground - 30.0) return false;
+    // A few gaps make the surface read as a field of particles.
+    if (p.y > h - 1.0 && hash31(p) < 0.10) return false;
+
+    // Dark ground; only the crests of the swell and the beat ring light up.
+    float crest = clamp(swell / 3.0, 0.0, 1.0);
+    float glow = clamp(ring / max(4.0 * u.intensity, 0.1), 0.0, 1.0);
+    v.col = mix(u.glowB.rgb, u.glowA.rgb, clamp(crest + glow, 0.0, 1.0)) * 0.22;
+    bool top = p.y > h - 1.0;
+    v.emit = top ? 0.6 + 5.0 * crest * crest + 9.0 * glow + 1.5 * band * u.intensity : 0.0;
+    return true;
+}
+
 static bool voxelAt(int3 ip, constant Uniforms& u, constant float* sp, thread Voxel& v) {
     switch (u.scene) {
         case 0: return sceneCity(ip, u, sp, v);
@@ -268,6 +323,7 @@ static bool voxelAt(int3 ip, constant Uniforms& u, constant float* sp, thread Vo
         case 2: return sceneSpectrum(ip, u, sp, v);
         case 3: return sceneTunnel(ip, u, sp, v);
         case 4: return sceneOrb(ip, u, sp, v);
+        case 15: return scenePlanet(ip, u, sp, v);
         default: return sceneRain(ip, u, sp, v);
     }
 }
@@ -277,6 +333,12 @@ static void camera(constant Uniforms& u, thread float3& ro, thread float3& ta,
                    thread float& yMax, thread float& fog) {
     float t = u.time;
     switch (u.scene) {
+        case 15: {
+            float a = t * 0.045;
+            ro = float3(cos(a) * 74.0, 30.0 + sin(t * 0.07) * 5.0, sin(a) * 74.0);
+            ta = float3(0.0, -2.0, 0.0);
+            yMax = 44.0; fog = 0.010; break;
+        }
         case 0:
             ro = float3(2.0 + sin(t * 0.21) * 1.2, 7.0 + sin(t * 0.13) * 2.0, t * 7.0);
             ta = ro + float3(sin(t * 0.17) * 3.0, -3.5, 20.0);
@@ -312,6 +374,10 @@ static float3 sky(float3 rd, constant Uniforms& u) {
     float h = clamp(rd.y * 0.5 + 0.5, 0.0, 1.0);
     float3 c = mix(pal(0.05, u.hue) * 0.02, float3(0.001, 0.001, 0.003), smoothstep(0.42, 0.85, h));
     c += pal(0.6, u.hue) * 0.008 * u.level;
+    if (u.scene == 15) {   // stars behind the planet
+        float star = hash31(floor(rd * 420.0));
+        c += step(0.9975, star) * 0.05 * (0.6 + 0.4 * sin(u.time * 2.0 + star * 60.0));
+    }
     return c;
 }
 
@@ -578,6 +644,46 @@ static float3 albumGlow(float2 uv, constant Uniforms& u, texture2d<float> art) {
     return col;
 }
 
+// 16 · Kaleidoscope — bands of slowly warping colour folded into a six-point
+// star, like contour lines on a map. The bass pulls it in.
+static float3 kaleido(float2 uv, constant Uniforms& u, constant float* sp) {
+    float t = u.time * 0.05;
+    float r = length(uv);
+    float seg = 6.28318 / 6.0;
+    float a = atan2(uv.y, uv.x) + t * 0.5;
+    a = a - seg * floor(a / seg);
+    a = abs(a - seg * 0.5);
+    float2 p = float2(cos(a), sin(a)) * r * (1.6 - 0.3 * u.bass * u.intensity);
+    float f = fbm2(p * 1.4 + float2(t, -t * 0.7) + fbm2(p * 2.1 - t) * 0.9) + r * 0.8;
+    float x = f * 9.0 - u.time * 0.2;
+    float stripe = fract(x);
+    float edge = smoothstep(0.0, 0.07, stripe) * smoothstep(1.0, 0.93, stripe);
+    float odd = abs(x - 2.0 * floor(x * 0.5)) >= 1.0 ? 1.0 : 0.0;
+    float3 deep = u.glowA.rgb * 0.45 + 0.004;
+    float3 light = mix(float3(0.85, 0.80, 0.74), u.glowB.rgb, 0.2) * 0.7;
+    float3 col = mix(deep, light, odd);
+    col *= 0.35 + 0.65 * edge;                                     // fine lines between bands
+    col *= 0.85 + 0.3 * spec(sp, int(fract(f) * 31.0)) * u.intensity;
+    col += u.glowA.rgb * u.beat * 0.06 * u.intensity;
+    return col;
+}
+
+// 17 · Vortex — a whirlpool of colour pulled towards a dark eye.
+static float3 vortex(float2 uv, constant Uniforms& u, constant float* sp) {
+    float r = length(uv) + 1e-3;
+    float t = u.time * 0.08;
+    float twist = atan2(uv.y, uv.x) + 1.4 / (r + 0.25) + t * 2.0 + u.bass * 0.5 * u.intensity;
+    float lr = log(r);
+    float2 p = float2(cos(twist), sin(twist)) * 1.5 + float2(lr * 1.3 - t * 2.5, lr * 0.7);
+    float n = fbm2(p * 1.4 + fbm2(p * 2.2 + t) * 0.9);
+    float3 col = mix(u.glowB.rgb, u.glowA.rgb, smoothstep(0.3, 0.75, n)) * pow(n, 1.6) * 1.4;
+    float streak = pow(abs(sin(twist * 3.0 + n * 6.0)), 18.0) * (0.15 + 0.6 * u.mid * u.intensity);
+    col += mix(u.glowA.rgb, float3(1.0), 0.5) * streak * n;
+    col *= smoothstep(0.02, 0.3, r);                               // the dark eye
+    col += u.glowA.rgb * u.beat * 0.05 * u.intensity * exp(-r * 2.0);
+    return max(col, 0.0);
+}
+
 fragment float4 fmain(VOut in [[stage_in]],
                       constant Uniforms& u [[buffer(0)]],
                       constant float* sp [[buffer(1)]],
@@ -595,13 +701,16 @@ fragment float4 fmain(VOut in [[stage_in]],
     else if (u.scene == 12) col = waves(uv, u, sp);
     else if (u.scene == 13) col = nebula(uv, u, sp);
     else if (u.scene == 14) col = albumGlow(uv, u, art);
+    else if (u.scene == 16) col = kaleido(uv, u, sp);
+    else if (u.scene == 17) col = vortex(uv, u, sp);
     else col = renderVoxels(uv, u, sp);
 
     // Vignette, tonemap, gamma.
     float2 q = in.uv;
-    if (u.scene >= 6) col *= 1.0 - 0.3 * u.dim;   // a little darker behind lyrics
+    bool voxels = u.scene < 6 || u.scene == 15;
+    if (!voxels) col *= 1.0 - 0.3 * u.dim;        // a little darker behind lyrics
     col *= u.pad;                                 // background brightness setting
-    if (u.scene < 6) col *= 0.55 + 0.45 * pow(16.0 * q.x * q.y * (1.0 - q.x) * (1.0 - q.y), 0.2);
+    if (voxels) col *= 0.55 + 0.45 * pow(16.0 * q.x * q.y * (1.0 - q.x) * (1.0 - q.y), 0.2);
     col += edgeGlow(q, u);
     col = 1.0 - exp(-col * 1.6);
     col = pow(max(col, 0.0), float3(1.0 / 2.2));

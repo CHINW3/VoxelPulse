@@ -4,7 +4,9 @@ import SwiftUI
 
 /// A display, as the Settings window lists it.
 struct DisplayInfo: Identifiable, Equatable {
-    let id: String   // the display's name
+    let id: String          // the display's lasting key (see WallpaperWindow.displayKey)
+    let name: String        // what to show, unique among the connected displays
+    let legacyName: String  // the display's macOS name, for settings saved by older versions
     let isMain: Bool
 }
 
@@ -163,17 +165,29 @@ final class SettingsModel: ObservableObject {
 
     func setDisplays(_ list: [DisplayInfo]) {
         if displays != list { displays = list }
-        for d in list { styles[d.id] = s.lyricStyle(forDisplay: d.id, isMain: d.isMain) }
+        for d in list { styles[d.id] = s.lyricStyle(forDisplay: d.id, legacyName: d.legacyName, isMain: d.isMain) }
     }
 
     func styleBinding(_ d: DisplayInfo) -> Binding<LyricStyle> {
         Binding(
-            get: { self.styles[d.id] ?? self.s.lyricStyle(forDisplay: d.id, isMain: d.isMain) },
+            get: { self.styles[d.id] ?? self.s.lyricStyle(forDisplay: d.id, legacyName: d.legacyName, isMain: d.isMain) },
             set: { new in
                 self.s.setLyricStyle(new, forDisplay: d.id)
                 self.styles[d.id] = new
                 self.onChange?(.display)
             })
+    }
+
+    func apply(_ mode: VisualMode) {
+        sceneEverySong = false
+        sceneOnDrop = false
+        cycleMinutes = 0
+        scene = mode.scene
+        lyricsEnabled = true
+        shuffleStyles = false
+        for display in displays {
+            styleBinding(display).wrappedValue = mode.lyrics
+        }
     }
 }
 
@@ -193,7 +207,9 @@ struct SettingsView: View {
             }
             .padding(10)
         }
-        .frame(minWidth: 560, minHeight: 560)
+        .frame(minWidth: 680, minHeight: 620)
+        .preferredColorScheme(.dark)
+        .background(Color(red: 0.035, green: 0.043, blue: 0.065))
     }
 }
 
@@ -202,8 +218,7 @@ struct AdvancedSettingsView: View {
 
     var body: some View {
         TabView {
-            LookTab(model: model).tabItem { Label("Look", systemImage: "cube.transparent") }
-            LyricsTab(model: model).tabItem { Label("Lyrics", systemImage: "quote.bubble") }
+            ModesTab(model: model).tabItem { Label("Modes", systemImage: "square.stack.3d.up.fill") }
             SoundTab(model: model).tabItem { Label("Sound", systemImage: "waveform") }
             GlowTab(model: model).tabItem { Label("Edge Glow", systemImage: "rectangle.dashed") }
             PerformanceTab(model: model).tabItem { Label("Performance", systemImage: "gauge.with.dots.needle.33percent") }
@@ -232,61 +247,45 @@ struct SimpleSettingsView: View {
     @ObservedObject var model: SettingsModel
     @AppStorage("welcomeShown") private var welcomeShown = false
 
-    private var size: Binding<Int> {
-        Binding(get: { model.lyricScale < 0.9 ? 0 : (model.lyricScale > 1.12 ? 2 : 1) },
-                set: { model.lyricScale = [0.8, 1.0, 1.25][$0] })
-    }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 20) {
+                masthead
                 if !welcomeShown { welcome }
                 if let problem = model.musicProblem { problemBanner(problem) }
                 nowPlayingCard
 
-                card("Background", "photo.on.rectangle") {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
-                        ForEach(Array(Scenes.all.enumerated()), id: \.offset) { i, scene in
-                            Button { model.scene = i } label: {
-                                VStack(spacing: 6) {
-                                    Image(systemName: sceneIcon(scene.shader)).font(.title2)
-                                    Text(scene.name.replacingOccurrences(of: " (voxel)", with: ""))
-                                        .font(.caption).lineLimit(1)
+                card("Visual Modes", "square.stack.3d.up.fill") {
+                    Text("One choice sets both the animated background and the lyric treatment.")
+                        .font(.callout).foregroundStyle(.secondary)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 10)], spacing: 10) {
+                        ForEach(VisualMode.all) { mode in
+                            let selected = model.scene == mode.scene && (model.displays.first(where: \.isMain).map { model.styleBinding($0).wrappedValue == mode.lyrics } ?? false)
+                            Button { model.apply(mode) } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: mode.symbol).font(.title2).frame(width: 28)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(mode.name).font(.headline)
+                                        Text(mode.description).font(.caption).foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    Spacer(minLength: 0)
+                                    if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor) }
                                 }
-                                .frame(maxWidth: .infinity, minHeight: 58)
-                                .background(RoundedRectangle(cornerRadius: 10)
-                                    .fill(Color(nsColor: .controlBackgroundColor)))
-                                .overlay(RoundedRectangle(cornerRadius: 10)
-                                    .stroke(model.scene == i ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: model.scene == i ? 2 : 1))
+                                .padding(12)
+                                .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+                                .background(RoundedRectangle(cornerRadius: 12).fill(selected ? Color.accentColor.opacity(0.13) : Color.white.opacity(0.045)))
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(selected ? Color.accentColor.opacity(0.8) : Color.white.opacity(0.08), lineWidth: selected ? 1.4 : 1))
                             }
                             .buttonStyle(.plain)
                         }
                     }
-                    LabeledContent("Brightness") {
-                        Slider(value: $model.backgroundBrightness, in: 0.3...1.5) { Text("Brightness") }.labelsHidden()
+                    LabeledContent("Background brightness") {
+                        Slider(value: $model.backgroundBrightness, in: 0.3...1.5).labelsHidden()
                     }
-                    LabeledContent("Speed") {
-                        Slider(value: $model.animationSpeed, in: 0.25...2.5) { Text("Speed") }.labelsHidden()
-                    }
-                    Toggle("New background for every song", isOn: $model.sceneEverySong)
-                    Toggle("New background when the beat drops", isOn: $model.sceneOnDrop)
-                }
-
-                card("Lyrics", "quote.bubble") {
-                    Toggle("Show lyrics", isOn: $model.lyricsEnabled).toggleStyle(.switch)
-                    if model.lyricsEnabled {
-                        StyleGallery(model: model)
-                        HStack {
-                            Text("Colour")
-                            Spacer()
-                            ForEach(Array(LyricColors.all.enumerated()), id: \.offset) { i, c in
-                                swatch(i, hue: c.hue)
-                            }
-                        }
-                        Picker("Size", selection: size) {
-                            Text("Small").tag(0); Text("Medium").tag(1); Text("Large").tag(2)
-                        }
-                        .pickerStyle(.segmented)
+                    LabeledContent("Animation speed") {
+                        Slider(value: $model.animationSpeed, in: 0.25...2.5).labelsHidden()
                     }
                 }
 
@@ -343,8 +342,44 @@ struct SimpleSettingsView: View {
                     }
                 }
             }
-            .padding(22)
+            .padding(.horizontal, 22)
+            .padding(.top, 20)
+            .padding(.bottom, 28)
         }
+        .background(Color(red: 0.035, green: 0.043, blue: 0.065).ignoresSafeArea())
+        .preferredColorScheme(.dark)
+    }
+
+    private var masthead: some View {
+        HStack(alignment: .center, spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .fill(LinearGradient(colors: [Color(red: 0.42, green: 0.34, blue: 1), Color(red: 0.15, green: 0.72, blue: 0.92)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 48, height: 48)
+                Image(systemName: "waveform.path")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text("VOXELPULSE")
+                    .font(.system(size: 19, weight: .bold, design: .rounded))
+                    .tracking(2.2)
+                    .foregroundStyle(.white)
+                Text("Your desktop, alive with sound.")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.55))
+            }
+            Spacer()
+            HStack(spacing: 6) {
+                Circle().fill(Color(red: 0.35, green: 0.9, blue: 0.68)).frame(width: 6, height: 6)
+                Text("LIVE ENGINE").font(.system(size: 9, weight: .bold, design: .monospaced)).tracking(1.1)
+                    .foregroundStyle(Color.white.opacity(0.72))
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(Capsule().fill(Color.white.opacity(0.07)))
+            .overlay(Capsule().stroke(Color.white.opacity(0.09), lineWidth: 1))
+        }
+        .padding(.bottom, 2)
     }
 
     private var welcome: some View {
@@ -424,144 +459,121 @@ struct SimpleSettingsView: View {
             }
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(
+            LinearGradient(colors: [Color(red: 0.12, green: 0.15, blue: 0.22), Color(red: 0.075, green: 0.09, blue: 0.14)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.11), lineWidth: 1))
+        .shadow(color: .black.opacity(0.18), radius: 14, y: 7)
     }
 
     private func card<Content: View>(_ title: String, _ icon: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.headline)
+            HStack(spacing: 9) {
+                RoundedRectangle(cornerRadius: 2).fill(Color(red: 0.48, green: 0.64, blue: 1)).frame(width: 3, height: 17)
+                Text(title.uppercased()).font(.system(size: 11, weight: .bold, design: .rounded)).tracking(1.35)
+                    .foregroundStyle(Color.white.opacity(0.88))
+                Spacer()
+                Image(systemName: icon).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.white.opacity(0.42))
+            }
             content()
         }
-        .padding(14)
+        .padding(17)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(nsColor: .separatorColor)))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(
+            LinearGradient(colors: [Color(red: 0.105, green: 0.125, blue: 0.18), Color(red: 0.065, green: 0.078, blue: 0.12)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.085), lineWidth: 1))
+        .shadow(color: .black.opacity(0.16), radius: 12, y: 6)
     }
 
-    private func swatch(_ index: Int, hue: Double?) -> some View {
-        let selected = model.lyricColor == index
-        return Button { model.lyricColor = index } label: {
-            ZStack {
-                if let hue {
-                    Circle().fill(Color(hue: hue.truncatingRemainder(dividingBy: 1), saturation: 0.75, brightness: 1))
-                } else {
-                    Circle().fill(Color.gray)
-                    Image(systemName: "photo").font(.system(size: 8, weight: .bold)).foregroundStyle(.white)
-                }
-            }
-            .frame(width: 20, height: 20)
-            .overlay(Circle().stroke(selected ? Color.primary : .clear, lineWidth: 2).padding(-3))
-        }
-        .buttonStyle(.plain)
-        .help(LyricColors.all[index].name)
-    }
+
 }
 
-private struct LookTab: View {
+private struct ModesTab: View {
     @ObservedObject var model: SettingsModel
 
-    var body: some View {
-        Form {
-            Section("Background") {
-                Picker("Scene", selection: $model.scene) {
-                    ForEach(Array(Scenes.all.enumerated()), id: \.offset) { i, scene in
-                        Text(scene.name).tag(i)
-                    }
-                }
-                Picker("Change scene automatically", selection: $model.cycleMinutes) {
-                    Text("Never").tag(0)
-                    Text("Every minute").tag(1)
-                    Text("Every 5 minutes").tag(5)
-                    Text("Every 15 minutes").tag(15)
-                }
-            }
-            Section("Colours") {
-                Picker("Scene palette", selection: $model.palette) {
-                    ForEach(Array(Palettes.all.enumerated()), id: \.offset) { i, p in Text(p.name).tag(i) }
-                }
-                Toggle("Slowly drift colours", isOn: $model.driftColors)
-            }
-            Section("Several displays") {
-                Picker("Layout", selection: $model.displayMode) {
-                    ForEach(DisplayMode.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                Text("Spanning draws one continuous scene across every display.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
+    private var selectedMode: VisualMode? {
+        guard let display = model.displays.first(where: \.isMain) ?? model.displays.first else { return nil }
+        let style = model.styleBinding(display).wrappedValue
+        return VisualMode.all.first { $0.scene == model.scene && $0.lyrics == style }
     }
-}
-
-private struct LyricsTab: View {
-    @ObservedObject var model: SettingsModel
 
     var body: some View {
         Form {
             Section {
-                Toggle("Show lyrics", isOn: $model.lyricsEnabled)
-                if !model.nowPlaying.isEmpty {
-                    LabeledContent("Now playing", value: model.nowPlaying)
-                }
-                Text(model.lyricsStatus).font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    Button("Search Lyrics Again") { model.onAction?(.refetchLyrics) }
-                    Button("Import Lyrics for This Song…") { model.onAction?(.importLyrics) }
-                }
-            }
-            Section("Style on each display") {
-                ForEach(model.displays) { d in
-                    Picker(d.isMain ? "\(d.id) (main)" : d.id, selection: model.styleBinding(d)) {
-                        Section("One word at a time") {
-                            ForEach(LyricStyle.singleWord, id: \.self) { Text($0.title).tag($0) }
+                Text("Each mode pairs a background with a lyric animation. Choose one complete look.")
+                    .font(.callout).foregroundStyle(.secondary)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    ForEach(VisualMode.all) { mode in
+                        let selected = selectedMode?.id == mode.id
+                        Button { model.apply(mode) } label: {
+                            VStack(alignment: .leading, spacing: 7) {
+                                HStack {
+                                    Image(systemName: mode.symbol).font(.title2)
+                                    Spacer()
+                                    if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor) }
+                                }
+                                Text(mode.name).font(.headline)
+                                Text(mode.description).font(.caption).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
+                            .padding(12)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: .controlBackgroundColor)))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(selected ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: selected ? 2 : 1))
                         }
-                        Section("Whole line") {
-                            ForEach(LyricStyle.wholeLine, id: \.self) { Text($0.title).tag($0) }
-                        }
-                        Text(LyricStyle.off.title).tag(LyricStyle.off)
+                        .buttonStyle(.plain)
                     }
                 }
-                Toggle("New random style for every song", isOn: $model.shuffleStyles)
+            } header: { Text("Visual modes") }
+
+            Section("Customise background") {
+                Picker("Scene", selection: $model.scene) {
+                    ForEach(Array(Scenes.all.enumerated()), id: \.offset) { i, scene in Text(scene.name).tag(i) }
+                }
+                Picker("Palette", selection: $model.palette) {
+                    ForEach(Array(Palettes.all.enumerated()), id: \.offset) { i, palette in Text(palette.name).tag(i) }
+                }
+                Toggle("Drift colours", isOn: $model.driftColors)
+                LabeledContent("Brightness") { Slider(value: $model.backgroundBrightness, in: 0.3...1.5).labelsHidden() }
+                LabeledContent("Animation speed") { Slider(value: $model.animationSpeed, in: 0.25...2.5).labelsHidden() }
             }
-            Section("Text") {
-                Picker("Colours", selection: $model.lyricColor) {
-                    ForEach(Array(LyricColors.all.enumerated()), id: \.offset) { i, c in Text(c.name).tag(i) }
+
+            Section("Customise lyrics") {
+                Toggle("Show lyrics", isOn: $model.lyricsEnabled)
+                if let display = model.displays.first(where: \.isMain) ?? model.displays.first {
+                    Picker("Lyric animation", selection: model.styleBinding(display)) {
+                        ForEach(LyricStyle.singleWord + LyricStyle.wholeLine, id: \.self) { Text($0.name).tag($0) }
+                        Text("Off").tag(LyricStyle.off)
+                    }
                 }
                 Picker("Font", selection: $model.lyricFont) {
                     ForEach(LyricFont.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                LabeledContent("Size") {
-                    Slider(value: $model.lyricScale, in: 0.7...1.4) { Text("Size") }
-                        .labelsHidden()
+                Picker("Colour", selection: $model.lyricColor) {
+                    ForEach(Array(LyricColors.all.enumerated()), id: \.offset) { index, colour in
+                        Text(colour.name).tag(index)
+                    }
                 }
+                LabeledContent("Size") { Slider(value: $model.lyricScale, in: 0.7...1.4).labelsHidden() }
                 Picker("Position", selection: $model.lyricPosition) {
                     ForEach(LyricPosition.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                Picker("Layer", selection: $model.lyricsLayer) {
-                    ForEach(LyricsLayer.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                Toggle("Show the next line underneath", isOn: $model.upNext)
-                Toggle("Hide lyrics while the music is paused", isOn: $model.hideWhenPaused)
-                Toggle("Only show lyrics with real timing (skip estimated)", isOn: $model.syncedOnly)
-                LabeledContent("Opacity") {
-                    Slider(value: $model.lyricsOpacity, in: 0.25...1) { Text("Opacity") }.labelsHidden()
-                }
+                LabeledContent("Opacity") { Slider(value: $model.lyricsOpacity, in: 0.25...1).labelsHidden() }
+                Toggle("Show next line", isOn: $model.upNext)
+                Toggle("Hide lyrics while paused", isOn: $model.hideWhenPaused)
             }
-            Section("Timing") {
-                LabeledContent("Sync") {
-                    HStack {
-                        Slider(value: $model.lyricOffset, in: -2...2, step: 0.05) { Text("Sync") }
-                            .labelsHidden()
-                        Text(String(format: "%+.2f s", model.lyricOffset))
-                            .monospacedDigit()
-                            .frame(width: 64, alignment: .trailing)
-                        Button("Reset") { model.lyricOffset = 0 }
+
+            Section("Displays") {
+                Picker("Layout", selection: $model.displayMode) {
+                    ForEach(DisplayMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                if model.displays.count > 1 {
+                    ForEach(model.displays) { display in
+                        Picker(display.isMain ? "Main display" : display.name, selection: model.styleBinding(display)) {
+                            ForEach(LyricStyle.singleWord + LyricStyle.wholeLine, id: \.self) { Text($0.name).tag($0) }
+                            Text("Off").tag(LyricStyle.off)
+                        }
                     }
                 }
-                Toggle("Make up for speaker/headphone delay (Bluetooth, AirPlay)", isOn: $model.autoLatency)
-                Text(model.syncInfo).font(.caption).foregroundStyle(.secondary)
-                Text("Words too early? Slide left. Too late? Slide right. Shortcuts: ⌃⌥[ and ⌃⌥].")
-                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
@@ -599,23 +611,102 @@ private struct GlowTab: View {
 
     var body: some View {
         Form {
-            Section("Light around the edges of each screen") {
-                LabeledContent("Brightness") {
-                    Slider(value: $model.glowBrightness, in: 0...2) { Text("Brightness") }.labelsHidden()
-                }
-                LabeledContent("Width") {
-                    Slider(value: $model.glowWidth, in: 0.3...3) { Text("Width") }.labelsHidden()
-                }
-                LabeledContent("Speed") {
-                    Slider(value: $model.glowSpeed, in: 0.2...6) { Text("Speed") }.labelsHidden()
-                }
-                Toggle("Sparkles", isOn: $model.glowParticles)
+            Section {
+                EdgeGlowPreview(brightness: model.glowBrightness, width: model.glowWidth,
+                                speed: model.glowSpeed, particles: model.glowParticles)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 12, trailing: 0))
+            } header: {
+                Text("LIVE PREVIEW")
+            }
+            Section("Shape the light") {
+                GlowSliderRow(title: "Brightness", value: $model.glowBrightness, range: 0...2, suffix: "%", multiplier: 100)
+                GlowSliderRow(title: "Width", value: $model.glowWidth, range: 0.3...3, suffix: "×", multiplier: 1)
+                GlowSliderRow(title: "Speed", value: $model.glowSpeed, range: 0.2...6, suffix: "×", multiplier: 1)
+                Toggle("Sparkle particles", isOn: $model.glowParticles)
                 Toggle("Rest the glow when no music is playing", isOn: $model.glowFollowsMusic)
-                Text("The glow uses the lyric colours. Pick Album Artwork under Lyrics › Colours to match every song.")
+                Text("The edge light follows your lyric palette. Choose Album Artwork under Lyrics → Colours to match each song.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+private struct GlowSliderRow: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let suffix: String
+    let multiplier: Double
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(String(format: "%.1f%@", value * multiplier, suffix))
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            Slider(value: $value, in: range)
+        }
+        .padding(.vertical, 3)
+    }
+}
+
+private struct EdgeGlowPreview: View {
+    let brightness: Double
+    let width: Double
+    let speed: Double
+    let particles: Bool
+    private let cyan = Color(red: 0.24, green: 0.78, blue: 1.0)
+    private let violet = Color(red: 0.63, green: 0.42, blue: 1.0)
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .fill(Color(red: 0.025, green: 0.035, blue: 0.065))
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .stroke(LinearGradient(colors: [cyan.opacity(0.15 + min(brightness, 2) * 0.30), violet.opacity(0.16 + min(brightness, 2) * 0.28), cyan.opacity(0.12)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: CGFloat(max(1, width * 2.2)))
+                .shadow(color: cyan.opacity(min(brightness, 2) * 0.34), radius: CGFloat(5 + width * 5))
+                .shadow(color: violet.opacity(min(brightness, 2) * 0.28), radius: CGFloat(10 + width * 9))
+            VStack(spacing: 7) {
+                Text("VOXELPULSE")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced)).tracking(2.5)
+                    .foregroundStyle(.white.opacity(0.38))
+                Text("feel the moment")
+                    .font(.system(size: 25, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .shadow(color: cyan.opacity(0.55 * min(brightness, 2)), radius: 8 + width * 3)
+                    .shadow(color: violet.opacity(0.38 * min(brightness, 2)), radius: 18 + width * 5)
+                Text("LET THE MUSIC MOVE YOU")
+                    .font(.system(size: 8, weight: .medium, design: .monospaced)).tracking(2)
+                    .foregroundStyle(.white.opacity(0.36))
+            }
+            if particles {
+                GeometryReader { proxy in
+                    ForEach(0..<12, id: \.self) { i in
+                        Circle()
+                            .fill(i.isMultiple(of: 2) ? cyan.opacity(0.8) : violet.opacity(0.8))
+                            .frame(width: i.isMultiple(of: 3) ? 3 : 2, height: i.isMultiple(of: 3) ? 3 : 2)
+                            .position(x: proxy.size.width * CGFloat((i * 37 % 91 + 4)) / 100,
+                                      y: proxy.size.height * CGFloat((i * 23 % 77 + 10)) / 100)
+                            .shadow(color: cyan.opacity(0.8), radius: 5)
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .frame(height: 154)
+        .overlay(alignment: .bottomTrailing) {
+            Text(String(format: "%.1f× SPEED", speed))
+                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                .tracking(1)
+                .foregroundStyle(.white.opacity(0.42))
+                .padding(10)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
     }
 }
 
@@ -723,7 +814,7 @@ final class SettingsWindowController {
             let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
             w.title = "VoxelPulse Settings"
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            w.setContentSize(NSSize(width: 620, height: 720))
+            w.setContentSize(NSSize(width: 760, height: 860))
             w.isReleasedWhenClosed = false
             w.center()
             window = w
@@ -739,155 +830,5 @@ final class SettingsWindowController {
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
-    }
-}
-
-
-/// Every lyric style as a card with a little preview. With two displays,
-/// a switch at the top chooses which screen you're styling.
-struct StyleGallery: View {
-    @ObservedObject var model: SettingsModel
-    @State private var screen = 0
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if model.displays.count > 1 {
-                Picker("Screen", selection: $screen) {
-                    ForEach(Array(model.displays.enumerated()), id: \.offset) { i, d in
-                        Text(d.isMain ? "Main screen" : d.id).tag(i)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            }
-            if let d = model.displays.indices.contains(screen) ? model.displays[screen] : model.displays.first {
-                let binding = model.styleBinding(d)
-                section("One word at a time", LyricStyle.singleWord, binding)
-                section("The whole line", LyricStyle.wholeLine, binding)
-            }
-        }
-    }
-
-    private func section(_ title: String, _ styles: [LyricStyle], _ selection: Binding<LyricStyle>) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title.uppercased()).font(.caption.weight(.bold)).foregroundStyle(.secondary).tracking(1.2)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
-                ForEach(styles, id: \.self) { st in
-                    Button { selection.wrappedValue = st } label: {
-                        StyleCard(style: st, selected: selection.wrappedValue == st)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-}
-
-struct StyleCard: View {
-    let style: LyricStyle
-    let selected: Bool
-
-    private let pink = Color.accentColor
-    private let blue = Color.secondary
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.85))
-                preview
-            }
-            .frame(height: 58)
-            Text(style.name).font(.callout.weight(.semibold)).lineLimit(1)
-            Text(style.detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(8)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 8)
-            .strokeBorder(selected ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: selected ? 2 : 1))
-    }
-
-    /// A sample word drawn in the spirit of the style.
-    @ViewBuilder private var preview: some View {
-        let word = "Shine"
-        switch style {
-        case .neon:
-            Text(word).font(.system(size: 24, weight: .bold, design: .rounded)).foregroundStyle(.white)
-                .shadow(color: pink, radius: 6)
-        case .gradient, .chroma:
-            Text("let it shine").font(.system(size: 18, weight: .heavy))
-                .foregroundStyle(pink)
-        case .cinematic:
-            VStack(spacing: 5) {
-                Rectangle().fill(pink).frame(width: 60, height: 1)
-                Text("S H I N E").font(.system(size: 15, weight: .light, design: .serif)).foregroundStyle(.white)
-                Rectangle().fill(pink).frame(width: 60, height: 1)
-            }
-        case .newspaper:
-            ZStack {
-                Rectangle().fill(Color(red: 0.93, green: 0.91, blue: 0.85)).frame(width: 96, height: 50)
-                VStack(spacing: 1) {
-                    Text("The Daily Lyric").font(.custom("Didot-Bold", size: 10))
-                    Rectangle().frame(width: 80, height: 1)
-                    Text("LET IT SHINE").font(.custom("Didot-Bold", size: 13))
-                }
-                .foregroundStyle(.black)
-            }
-            .rotationEffect(.degrees(-4))
-        case .journal:
-            ZStack {
-                RoundedRectangle(cornerRadius: 3).fill(Color(red: 0.98, green: 0.95, blue: 0.88))
-                    .frame(width: 92, height: 46).rotationEffect(.degrees(-3))
-                Text("let it shine").font(.custom("Noteworthy-Bold", size: 15))
-                    .foregroundStyle(Color(red: 0.1, green: 0.14, blue: 0.38)).rotationEffect(.degrees(-3))
-            }
-        case .poster:
-            VStack(spacing: -3) {
-                Text("LET").font(.system(size: 15, weight: .black)).foregroundStyle(.white)
-                Text("it").font(.system(size: 10, weight: .medium)).foregroundStyle(blue)
-                Text("SHINE").font(.system(size: 18, weight: .black)).foregroundStyle(pink)
-            }
-        case .flip:
-            Text(word).font(.system(size: 24, weight: .heavy)).foregroundStyle(pink)
-                .rotation3DEffect(.degrees(28), axis: (x: 1, y: 0, z: 0), perspective: 0.6)
-        case .wave, .springy:
-            HStack(spacing: 0) {
-                ForEach(Array(word.enumerated()), id: \.offset) { i, ch in
-                    Text(String(ch)).font(.system(size: 22, weight: .heavy, design: .rounded))
-                        .foregroundStyle(i % 2 == 0 ? Color.white : pink)
-                        .offset(y: CGFloat(sin(Double(i) * 1.2)) * 5)
-                }
-            }
-        case .tilt:
-            Text(word).font(.system(size: 24, weight: .heavy)).foregroundStyle(blue).rotationEffect(.degrees(-8))
-        case .streak:
-            ZStack {
-                ForEach(1..<4) { k in
-                    Text(word).font(.system(size: 24, weight: .heavy)).foregroundStyle(pink.opacity(0.25 / Double(k)))
-                        .offset(y: CGFloat(-k * 6)).blur(radius: CGFloat(k))
-                }
-                Text(word).font(.system(size: 24, weight: .heavy)).foregroundStyle(pink)
-            }
-        case .karaoke, .marker:
-            HStack(spacing: 4) {
-                Text("let").foregroundStyle(.white.opacity(0.5))
-                Text("it").padding(.horizontal, 3)
-                    .background(RoundedRectangle(cornerRadius: 3).fill(style == .karaoke ? Color.yellow : pink))
-                    .foregroundStyle(.black)
-                Text("shine").foregroundStyle(.white.opacity(0.5))
-            }
-            .font(.system(size: 15, weight: .bold))
-        case .line, .typewriter, .scroll, .tunnel, .stars, .collage, .cloud:
-            HStack(spacing: 4) {
-                Text("let it").foregroundStyle(blue)
-                Text("shine").foregroundStyle(pink)
-            }
-            .font(.system(size: 16, weight: .bold, design: style == .typewriter ? .monospaced : .rounded))
-        case .off:
-            Image(systemName: "eye.slash").foregroundStyle(.secondary)
-        default:
-            Text(word).font(.system(size: 24, weight: .heavy)).foregroundStyle(.white)
-
-        }
     }
 }

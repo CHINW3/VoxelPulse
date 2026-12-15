@@ -29,6 +29,8 @@ struct LyricFrame {
     var position: Double = 0
     /// 0…1 while counting down to the next line after a long instrumental gap.
     var countdown: Double?
+    /// True when a user setting intentionally suppresses lyric presentation.
+    var shouldHideLyrics = false
 }
 
 // MARK: - Parsing & timing
@@ -149,6 +151,10 @@ enum LyricsParser {
 enum LyricsService {
     struct Result { let synced: String?; let plain: String? }
 
+    /// The service couldn't be reached (offline, timeout, server error or rate
+    /// limit). Unlike "no lyrics found", this is worth trying again later.
+    struct Unreachable: Error {}
+
     private static var session: URLSession = {
         let c = URLSessionConfiguration.default
         c.httpAdditionalHeaders = ["User-Agent": "VoxelPulse/1.0 (macOS live wallpaper)"]
@@ -156,17 +162,17 @@ enum LyricsService {
         return URLSession(configuration: c)
     }()
 
-    static func fetch(title: String, artist: String, album: String, duration: Double) async -> Result? {
-        if let r = await get(title: title, artist: artist, album: album, duration: duration), r.synced != nil { return r }
+    static func fetch(title: String, artist: String, album: String, duration: Double) async throws -> Result? {
+        if let r = try await get(title: title, artist: artist, album: album, duration: duration), r.synced != nil { return r }
         // Retry with a cleaned-up title ("Song (feat. X) - Remastered 2011" → "Song").
         let clean = cleanTitle(title)
         let primaryArtist = artist.components(separatedBy: CharacterSet(charactersIn: ",&")).first?
             .trimmingCharacters(in: .whitespaces) ?? artist
-        if let r = await search(title: clean, artist: primaryArtist, duration: duration) { return r }
-        if let r = await get(title: clean, artist: primaryArtist, album: album, duration: duration), r.synced != nil { return r }
+        if let r = try await search(title: clean, artist: primaryArtist, duration: duration) { return r }
+        if let r = try await get(title: clean, artist: primaryArtist, album: album, duration: duration), r.synced != nil { return r }
         // Last try: a free-text search ("artist title"), which forgives spelling differences.
-        if let r = await search(query: "\(primaryArtist) \(clean)", duration: duration) { return r }
-        return await get(title: clean, artist: primaryArtist, album: album, duration: duration)
+        if let r = try await search(query: "\(primaryArtist) \(clean)", duration: duration) { return r }
+        return try await get(title: clean, artist: primaryArtist, album: album, duration: duration)
     }
 
     static func cleanTitle(_ t: String) -> String {
@@ -177,7 +183,7 @@ enum LyricsService {
         return s.trimmingCharacters(in: .whitespaces)
     }
 
-    private static func get(title: String, artist: String, album: String, duration: Double) async -> Result? {
+    private static func get(title: String, artist: String, album: String, duration: Double) async throws -> Result? {
         var c = URLComponents(string: "https://lrclib.net/api/get")!
         c.queryItems = [
             URLQueryItem(name: "track_name", value: title),
@@ -185,22 +191,24 @@ enum LyricsService {
             URLQueryItem(name: "album_name", value: album),
             URLQueryItem(name: "duration", value: String(Int(duration.rounded()))),
         ]
-        guard let url = c.url, let reply = await load(url),
-              (reply.1 as? HTTPURLResponse)?.statusCode == 200,
-              let obj = try? JSONSerialization.jsonObject(with: reply.0) as? [String: Any] else { return nil }
+        guard let url = c.url else { return nil }
+        let (data, status) = try await load(url)
+        guard status == 200,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return Result(synced: nonEmpty(obj["syncedLyrics"]), plain: nonEmpty(obj["plainLyrics"]))
     }
 
-    private static func search(title: String? = nil, artist: String? = nil, query: String? = nil, duration: Double) async -> Result? {
+    private static func search(title: String? = nil, artist: String? = nil, query: String? = nil, duration: Double) async throws -> Result? {
         var c = URLComponents(string: "https://lrclib.net/api/search")!
         if let query {
             c.queryItems = [URLQueryItem(name: "q", value: query)]
         } else {
             c.queryItems = [URLQueryItem(name: "track_name", value: title ?? ""), URLQueryItem(name: "artist_name", value: artist ?? "")]
         }
-        guard let url = c.url, let reply = await load(url),
-              (reply.1 as? HTTPURLResponse)?.statusCode == 200,
-              let arr = try? JSONSerialization.jsonObject(with: reply.0) as? [[String: Any]] else { return nil }
+        guard let url = c.url else { return nil }
+        let (data, status) = try await load(url)
+        guard status == 200,
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return nil }
         let candidates = arr.filter { nonEmpty($0["syncedLyrics"]) != nil }
         let best = candidates.min { a, b in
             abs(((a["duration"] as? Double) ?? 0) - duration) < abs(((b["duration"] as? Double) ?? 0) - duration)
@@ -209,8 +217,19 @@ enum LyricsService {
         return Result(synced: nonEmpty(best["syncedLyrics"]), plain: nonEmpty(best["plainLyrics"]))
     }
 
-    private static func load(_ url: URL) async -> (Data, URLResponse)? {
-        try? await session.data(from: url)
+    /// Returns the body and HTTP status. Throws `Unreachable` when there was no
+    /// usable answer (network error, server error or rate limit); a 404 is an
+    /// answer ("not found") and is returned normally.
+    private static func load(_ url: URL) async throws -> (Data, Int) {
+        let data: Data, response: URLResponse
+        do {
+            (data, response) = try await session.data(from: url)
+        } catch {
+            throw Unreachable()
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 0 || status == 429 || status >= 500 { throw Unreachable() }
+        return (data, status)
     }
 
     private static func nonEmpty(_ v: Any?) -> String? {
@@ -251,6 +270,9 @@ final class LyricsController {
     private var lines: [LyricLine] = []
     private var cache: [String: [LyricLine]] = [:]
     private var loadingID: String?
+    /// Songs whose lyrics lookup couldn't reach the service: how many tries so
+    /// far, and when to try again.
+    private var retries: [String: (attempts: Int, at: CFTimeInterval)] = [:]
 
     // Smoothed playback clock (AppleScript samples are ~1 s apart and slightly jittery).
     private var clockPosition: Double = 0
@@ -283,6 +305,10 @@ final class LyricsController {
         if changed {
             lines = cache[np.id] ?? []
             if cache[np.id] == nil { load(np) } else { describe(np) }
+        } else if cache[np.id] == nil, loadingID == nil,
+                  let retry = retries[np.id], CACurrentMediaTime() >= retry.at {
+            // The last lookup couldn't reach the service: try again.
+            load(np)
         }
     }
 
@@ -318,6 +344,7 @@ final class LyricsController {
         guard let np = track else { return }
         try? FileManager.default.removeItem(at: Self.cacheURL(for: np))
         cache[np.id] = nil
+        retries[np.id] = nil
         lines = []
         loadingID = nil
         load(np, skipDisk: true)
@@ -351,18 +378,7 @@ final class LyricsController {
 
     private func load(_ np: NowPlaying, skipDisk: Bool = false) {
         guard loadingID != np.id else { return }
-        // Lyrics saved from an earlier play.
-        if !skipDisk, let text = try? String(contentsOf: Self.cacheURL(for: np), encoding: .utf8) {
-            let parsed = LyricsParser.parseLRC(text, duration: np.duration)
-            if !parsed.isEmpty {
-                cache[np.id] = parsed
-                timings[np.id] = .synced
-                lines = parsed
-                describe(np)
-                return
-            }
-        }
-        // Your own imported lyrics win.
+        // Your own imported lyrics always win, even over lyrics downloaded earlier.
         if let text = try? String(contentsOf: Self.importURL(for: np), encoding: .utf8) {
             var parsed = LyricsParser.parseLRC(text, duration: np.duration)
             if parsed.isEmpty { parsed = LyricsParser.approximate(text, duration: np.duration) }
@@ -374,13 +390,44 @@ final class LyricsController {
                 return
             }
         }
+        // Lyrics downloaded on an earlier play.
+        if !skipDisk, let text = try? String(contentsOf: Self.cacheURL(for: np), encoding: .utf8) {
+            let parsed = LyricsParser.parseLRC(text, duration: np.duration)
+            if !parsed.isEmpty {
+                cache[np.id] = parsed
+                timings[np.id] = .synced
+                lines = parsed
+                describe(np)
+                return
+            }
+        }
         loadingID = np.id
         status = "♪ \(np.title) — looking for lyrics…"
         Task { [weak self] in
-            let result = await LyricsService.fetch(title: np.title, artist: np.artist, album: np.album, duration: np.duration)
+            let result: LyricsService.Result?
+            do {
+                result = try await LyricsService.fetch(title: np.title, artist: np.artist, album: np.album, duration: np.duration)
+            } catch {
+                // Couldn't reach the service (e.g. offline just after wake). Don't
+                // remember "no lyrics" for this song; try again with a growing delay.
+                guard let self else { return }
+                if self.loadingID == np.id { self.loadingID = nil }
+                let attempts = (self.retries[np.id]?.attempts ?? 0) + 1
+                let delay = min(600, 15 * pow(2, Double(attempts - 1))) // 15 s, 30 s, 1 min … 10 min
+                self.retries[np.id] = (attempts, CACurrentMediaTime() + delay)
+                if self.track?.id == np.id {
+                    // Meanwhile show the Music library's lyrics, if any, without caching them.
+                    let fallback = Self.lines(from: nil, for: np)
+                    self.lines = fallback
+                    self.timings[np.id] = fallback.isEmpty ? LyricsTiming.none : .estimated
+                    self.status = "♪ \(np.title) — couldn't reach the lyrics service, will try again"
+                }
+                return
+            }
             let parsed = Self.lines(from: result, for: np)
             if let synced = result?.synced { Self.saveToDisk(synced, for: np) }
             guard let self else { return }
+            self.retries[np.id] = nil
             self.cache[np.id] = parsed
             self.timings[np.id] = parsed.isEmpty ? LyricsTiming.none : (result?.synced != nil ? .synced : .estimated)
             if self.loadingID == np.id { self.loadingID = nil }
@@ -423,10 +470,16 @@ final class LyricsController {
                now: CFTimeInterval = CACurrentMediaTime()) -> LyricFrame {
         guard let track else { return LyricFrame() }
         // "Only synced lyrics": skip songs whose timing would only be guessed.
-        if syncedOnly && timings[track.id] == .estimated { return LyricFrame(trackID: track.id) }
+        if syncedOnly && timings[track.id] == .estimated {
+            var hidden = LyricFrame(trackID: track.id)
+            hidden.shouldHideLyrics = true
+            return hidden
+        }
         // Paused for a few seconds: let the lyrics fade away until playback resumes.
         if hideWhenPaused, let p = pausedAt, now - p > 3 {
-            return LyricFrame(trackID: track.id)
+            var hidden = LyricFrame(trackID: track.id)
+            hidden.shouldHideLyrics = true
+            return hidden
         }
         var f = LyricFrame(trackID: track.id, lines: lines)
         let pos = (playing ? clockPosition + (now - clockAt) : clockPosition) + offset

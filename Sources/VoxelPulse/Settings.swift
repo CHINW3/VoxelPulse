@@ -34,6 +34,10 @@ enum Scenes {
         SceneInfo(name: "Bass Tunnel (voxel)", shader: 3),
         SceneInfo(name: "Resonance Orb (voxel)", shader: 4),
         SceneInfo(name: "Voxel Rain (voxel)", shader: 5),
+        // New in 1.7. Added at the end so saved scene choices keep their place.
+        SceneInfo(name: "Ripple Planet (voxel)", shader: 15),
+        SceneInfo(name: "Kaleidoscope", shader: 16),
+        SceneInfo(name: "Vortex", shader: 17),
     ]
 }
 
@@ -57,11 +61,16 @@ enum LyricStyle: String, CaseIterable {
     case neon, flip, wave, cinematic
     // The whole line, animated word by word.
     case line, karaoke, marker, typewriter, collage, cloud, chroma, stars, tunnel, scroll
-    case gradient, poster, journal, newspaper
+    case gradient, poster, journal, newspaper, article
     case off
 
-    static let singleWord: [LyricStyle] = [.neon, .flip, .wave, .cinematic, .spotlight, .slam, .streak, .tilt, .bounce, .ripple, .aperture, .shatter, .springy, .ticker]
-    static let wholeLine: [LyricStyle] = [.newspaper, .journal, .gradient, .poster, .line, .karaoke, .marker, .typewriter, .collage, .cloud, .chroma, .stars, .tunnel, .scroll]
+    // The public picker intentionally exposes only the strongest, most distinct modes.
+    static let singleWord: [LyricStyle] = [.spotlight, .streak, .wave, .neon, .cinematic]
+    static let wholeLine: [LyricStyle] = [.karaoke, .gradient, .stars, .article]
+    static let legacyWholeLine: Set<LyricStyle> = [
+        .line, .marker, .typewriter, .collage, .cloud, .chroma, .tunnel, .scroll,
+        .poster, .journal, .newspaper
+    ]
 
     /// Short name, e.g. "Neon".
     var name: String { String(title.split(separator: ":").first ?? Substring(title)) }
@@ -79,6 +88,7 @@ enum LyricStyle: String, CaseIterable {
         case .wave: return "Wave: letters rise on a wave"
         case .cinematic: return "Cinematic: film-title type with a focus pull"
         case .newspaper: return "Newspaper: every line is front-page news"
+        case .article: return "Article: each line highlighted inside a magazine page"
         case .journal: return "Notebook: handwritten on a notebook page"
         case .gradient: return "Gradient: words fill with flowing colour"
         case .poster: return "Poster: words stack like a gig poster"
@@ -105,6 +115,29 @@ enum LyricStyle: String, CaseIterable {
         case .off: return "No Lyrics"
         }
     }
+}
+
+
+/// A visual mode is a complete pairing of a background scene and lyric treatment.
+struct VisualMode: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let description: String
+    let scene: Int
+    let lyrics: LyricStyle
+    let symbol: String
+
+    static let all: [VisualMode] = [
+        .init(id: "aurora", name: "Aurora", description: "Soft flowing colour with floating words", scene: 4, lyrics: .wave, symbol: "sparkles"),
+        .init(id: "neon", name: "Neon City", description: "Voxel city lights with glowing lyrics", scene: 8, lyrics: .neon, symbol: "sun.max.fill"),
+        .init(id: "deep-space", name: "Deep Space", description: "Nebula atmosphere with connected words", scene: 6, lyrics: .stars, symbol: "sparkles"),
+        .init(id: "liquid", name: "Liquid", description: "Fluid motion with fast-moving words", scene: 2, lyrics: .streak, symbol: "drop.fill"),
+        .init(id: "cinema", name: "Cinema", description: "Slow cinematic backdrop and titles", scene: 3, lyrics: .cinematic, symbol: "film"),
+        .init(id: "pulse", name: "Pulse", description: "Reactive waves with bold lyric hits", scene: 5, lyrics: .spotlight, symbol: "waveform.path"),
+        .init(id: "karaoke", name: "Karaoke", description: "Atmospheric backdrop with sing-along lines", scene: 0, lyrics: .karaoke, symbol: "text.quote"),
+        .init(id: "album", name: "Album Glow", description: "Artwork-inspired colour with gradient lyrics", scene: 7, lyrics: .gradient, symbol: "opticaldisc"),
+        .init(id: "article", name: "Article", description: "Lyrics highlighted inside magazine pages", scene: 0, lyrics: .article, symbol: "newspaper")
+    ]
 }
 
 /// Where lyrics are drawn.
@@ -474,17 +507,23 @@ final class Settings {
         set { d.set(newValue, forKey: "hotkeys") }
     }
 
-    /// Lyric style per display, keyed by the display's name. Defaults: the main
-    /// display gets Spotlight, the others get Line Builder.
-    func lyricStyle(forDisplay name: String, isMain: Bool) -> LyricStyle {
+    /// Lyric style per display, keyed by the display's lasting ID. Earlier
+    /// versions keyed it by the display's name, which two identical monitors
+    /// share; that entry is still read when the display has none of its own.
+    /// Defaults: Spotlight on the main display and Karaoke on secondary displays.
+    func lyricStyle(forDisplay key: String, legacyName: String? = nil, isMain: Bool) -> LyricStyle {
         let map = d.dictionary(forKey: "lyricStyles") as? [String: String] ?? [:]
-        if let raw = map[name], let style = LyricStyle(rawValue: raw) { return style }
-        return isMain ? .spotlight : .line
+        if let raw = map[key] ?? legacyName.flatMap({ map[$0] }), let style = LyricStyle(rawValue: raw) {
+            // Keep old preference files readable while retiring the unused style pile.
+            if style == .off || LyricStyle.singleWord.contains(style) || LyricStyle.wholeLine.contains(style) { return style }
+            return LyricStyle.legacyWholeLine.contains(style) ? .karaoke : .spotlight
+        }
+        return isMain ? .spotlight : .karaoke
     }
 
-    func setLyricStyle(_ style: LyricStyle, forDisplay name: String) {
+    func setLyricStyle(_ style: LyricStyle, forDisplay key: String) {
         var map = d.dictionary(forKey: "lyricStyles") as? [String: String] ?? [:]
-        map[name] = style.rawValue
+        map[key] = style.rawValue
         d.set(map, forKey: "lyricStyles")
     }
 }
