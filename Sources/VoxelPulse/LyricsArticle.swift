@@ -4,7 +4,7 @@ import QuartzCore
 /// Draws a slice of laid-out text with TextKit, so the highlighter marks
 /// (measured with the same layout manager) line up exactly with the words.
 final class ArticleTextLayer: CALayer {
-    var layoutManager: NSLayoutManager?
+    var textLayout: NSLayoutManager?
     /// Kept here because a layout manager doesn't keep its text alive.
     var textStorage: NSTextStorage?
     var glyphRange = NSRange(location: 0, length: 0)
@@ -12,7 +12,7 @@ final class ArticleTextLayer: CALayer {
     var textOrigin = CGPoint.zero
 
     override func draw(in ctx: CGContext) {
-        guard let lm = layoutManager, glyphRange.length > 0 else { return }
+        guard let lm = textLayout, glyphRange.length > 0 else { return }
         ctx.saveGState()
         // TextKit draws top-down; flip the layer's bottom-up space to match.
         ctx.translateBy(x: 0, y: bounds.height)
@@ -254,7 +254,7 @@ extension LyricsOverlayView {
         let centre = (sheetY(lineRect.midY)) / sheetH
         func pageText(sharp: Bool) -> ArticleTextLayer {
             let t = ArticleTextLayer()
-            t.layoutManager = lm
+            t.textLayout = lm
             t.textStorage = storage
             t.glyphRange = lm.glyphRange(forBoundingRect: visible, in: container)
             t.textOrigin = CGPoint(x: 0, y: -visible.minY)
