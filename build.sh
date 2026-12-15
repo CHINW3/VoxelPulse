@@ -8,7 +8,6 @@ cd "$(dirname "$0")"
 VERSION="${VERSION:-$(tr -d '[:space:]' < VERSION)}"
 BUILD_NUMBER="${BUILD_NUMBER:-$(date +%Y%m%d%H%M)}"
 UPDATE_REPO=""
-UPDATE_PUBLIC_KEY=""
 # shellcheck disable=SC1091
 [ -f release.config ] && source release.config
 
@@ -27,9 +26,8 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 PLIST="$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$PLIST"
-if [ -n "$UPDATE_REPO" ] && [ -n "$UPDATE_PUBLIC_KEY" ]; then
+if [ -n "$UPDATE_REPO" ]; then
   /usr/libexec/PlistBuddy -c "Set :VPUpdateRepo $UPDATE_REPO" "$PLIST"
-  /usr/libexec/PlistBuddy -c "Set :VPUpdatePublicKey $UPDATE_PUBLIC_KEY" "$PLIST"
 fi
 
 # Ad-hoc signature whose identity is the bundle ID, so macOS keeps the audio

@@ -28,8 +28,6 @@
     <string>VoxelPulse asks Apple Music which song is playing and where it is in the song, so the lyrics on your wallpaper stay in sync.</string>
     <key>VPUpdateRepo</key>
     <string></string>
-    <key>VPUpdatePublicKey</key>
-    <string></string>
     <key>NSMicrophoneUsageDescription</key>
     <string>VoxelPulse can use the microphone as an alternative audio source so the wallpaper reacts to sound in the room.</string>
 </dict>

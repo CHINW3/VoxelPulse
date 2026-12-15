@@ -52,20 +52,17 @@ A cube icon appears in the menu bar. Drag `build/VoxelPulse.app` to
 
 Use **Updates › Check for Updates…** in the menu bar (it also checks on its own
 every 6 hours). When a new version exists, the app shows what's new and offers
-**Install and Relaunch**. It downloads the new build, checks its Ed25519
-signature against the key built into the app, swaps itself and restarts.
+**Install and Relaunch**. It downloads the new build from GitHub Releases,
+swaps itself and restarts.
 
 How new versions are made (one-time setup):
 
 1. Put this folder in a **public** GitHub repository (the app downloads releases without logging in).
-2. On a Mac, run `swift scripts/generate-update-key.swift`.
-   - Put the **public** key and `owner/repo` in `release.config`.
-   - Add the **private** key as the repository secret `UPDATE_PRIVATE_KEY`
-     (Settings › Secrets and variables › Actions). Never commit it.
+2. Put `owner/repo` in `release.config`.
 3. Build once with `./build.sh` and use that app. From then on it updates itself.
 
 To publish a new version, change the number in `VERSION` (e.g. `1.0.1`) and push
-to `main`. GitHub Actions builds the app on a Mac, signs it and publishes the release.
+to `main`. GitHub Actions builds the app on a Mac and publishes the release.
 
 ## Permissions macOS will ask for
 

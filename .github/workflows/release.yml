@@ -1,10 +1,5 @@
 # Builds and publishes a release whenever VERSION changes on main.
 # The app's updater picks it up from GitHub Releases.
-#
-# Signing: if the UPDATE_PRIVATE_KEY secret is set, the update is signed here.
-# Otherwise the release goes out with just the app, and the signature is added
-# later by committing signatures/v<version>.sig (see attach-signature.yml).
-# The app only installs an update once its signature is attached.
 name: Release
 
 on:
@@ -40,22 +35,11 @@ jobs:
       - name: Check it runs on both Mac types
         run: lipo -info build/VoxelPulse.app/Contents/MacOS/VoxelPulse
 
-      - name: Sign the update (if the key secret is set)
-        env:
-          UPDATE_PRIVATE_KEY: ${{ secrets.UPDATE_PRIVATE_KEY }}
-        run: |
-          if [ -n "$UPDATE_PRIVATE_KEY" ]; then
-            swift scripts/sign-update.swift build/VoxelPulse.zip > build/VoxelPulse.zip.sig
-          else
-            echo "::notice::No UPDATE_PRIVATE_KEY secret: publishing unsigned; commit signatures/v${{ steps.v.outputs.version }}.sig to attach the signature."
-          fi
-
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           assets=(build/VoxelPulse.zip)
-          [ -f build/VoxelPulse.zip.sig ] && assets+=(build/VoxelPulse.zip.sig)
           cat > notes.md <<'NOTES'
           **Install:** download `VoxelPulse.zip`, unzip it, move **VoxelPulse.app** to Applications.
           The app isn't notarized by Apple, so the first time run this in Terminal, then open it:

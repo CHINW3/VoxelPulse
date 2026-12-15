@@ -1,20 +1,17 @@
 import AppKit
-import CryptoKit
 import Foundation
 
 /// In-app updates from GitHub Releases.
 ///
-/// Each release carries `VoxelPulse.zip` and `VoxelPulse.zip.sig` (an Ed25519
-/// signature of the zip). The app only installs a zip whose signature matches
-/// the public key built into it (`VPUpdatePublicKey` in Info.plist), so nobody
-/// but the holder of the private key can push code to it.
+/// Each release carries `VoxelPulse.zip`. Updates are not signed: the app
+/// installs whatever the repository's latest release contains, after checking
+/// that it is a VoxelPulse app bundle.
 @MainActor
 final class Updater {
     struct Release {
         let version: String
         let notes: String
         let zipURL: URL
-        let signatureURL: URL
         let page: URL?
     }
 
@@ -36,11 +33,7 @@ final class Updater {
         (Bundle.main.object(forInfoDictionaryKey: "VPUpdateRepo") as? String ?? "")
             .trimmingCharacters(in: .whitespaces)
     }
-    private var publicKey: String {
-        (Bundle.main.object(forInfoDictionaryKey: "VPUpdatePublicKey") as? String ?? "")
-            .trimmingCharacters(in: .whitespaces)
-    }
-    var isConfigured: Bool { repo.contains("/") && !publicKey.isEmpty }
+    var isConfigured: Bool { repo.contains("/") }
     var currentVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     }
@@ -124,12 +117,12 @@ final class Updater {
                 .flatMap { $0["browser_download_url"] as? String }
                 .flatMap(URL.init(string:))
         }
-        guard let zip = asset("VoxelPulse.zip"), let sig = asset("VoxelPulse.zip.sig") else {
-            throw CaptureError("The latest release is missing VoxelPulse.zip or its signature.")
+        guard let zip = asset("VoxelPulse.zip") else {
+            throw CaptureError("The latest release is missing VoxelPulse.zip.")
         }
         let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
         return Release(version: version, notes: obj["body"] as? String ?? "",
-                       zipURL: zip, signatureURL: sig,
+                       zipURL: zip,
                        page: (obj["html_url"] as? String).flatMap(URL.init(string:)))
     }
 
@@ -172,21 +165,12 @@ final class Updater {
         status = "Downloading \(r.version)…"
         defer { busy = false }
         do {
-            let (zipData, _) = try await URLSession.shared.data(from: r.zipURL)
-            let (sigData, _) = try await URLSession.shared.data(from: r.signatureURL)
-
-            // 1. Signature check.
-            guard let keyData = Data(base64Encoded: publicKey),
-                  let sigText = String(data: sigData, encoding: .utf8),
-                  let signature = Data(base64Encoded: sigText.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-                throw CaptureError("The update's signature is malformed.")
-            }
-            let key = try Curve25519.Signing.PublicKey(rawRepresentation: keyData)
-            guard key.isValidSignature(signature, for: zipData) else {
-                throw CaptureError("The update's signature doesn't match. It was not installed.")
+            let (zipData, response) = try await URLSession.shared.data(from: r.zipURL)
+            guard (response as? HTTPURLResponse)?.statusCode == 200, !zipData.isEmpty else {
+                throw CaptureError("The update couldn't be downloaded.")
             }
 
-            // 2. Unpack next to the running app (same volume, so the swap is atomic).
+            // 1. Unpack next to the running app (same volume, so the swap is atomic).
             status = "Installing \(r.version)…"
             let current = Bundle.main.bundleURL
             let fm = FileManager.default
@@ -205,7 +189,7 @@ final class Updater {
             }
             try? run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", newApp.path])
 
-            // 3. Swap the bundles, then relaunch once this process has quit.
+            // 2. Swap the bundles, then relaunch once this process has quit.
             _ = try fm.replaceItemAt(current, withItemAt: newApp)
             try? fm.removeItem(at: work)
             let pid = ProcessInfo.processInfo.processIdentifier
